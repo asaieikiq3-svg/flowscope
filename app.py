@@ -98,6 +98,9 @@ def _init_state() -> None:
     st.session_state.setdefault("last_fig", None)
     st.session_state.setdefault("_id_counter", 0)
     st.session_state.setdefault("show_folder", False)
+    st.session_state.setdefault("subgroups", {})     # sample_id -> subgroup label
+    st.session_state.setdefault("group_defs", [])    # ordered user-defined group names
+    st.session_state.setdefault("subgroup_defs", {}) # group name -> [subgroup names]
 
 
 _init_state()
@@ -132,15 +135,27 @@ def _make_sample_id(sample: Sample) -> str:
 
 
 def _store_sample(sample: Sample, folder: Optional[str] = None) -> str:
-    """Register a sample under a unique id; seed its group from the folder."""
-    folder = folder if folder is not None else _folder_of(sample.source_path)
-    sample.source_folder = folder
+    """Register a sample under a unique id; seed its group.
+
+    Group priority: a group already set by the loader (e.g. the Attune group
+    read from an .atx's experiment.xml) wins; otherwise the folder name; else
+    'ungrouped'. source_folder follows the same preference so same-named ATX
+    samples stay distinguishable.
+    """
+    loader_group = sample.group  # set by the ATX loader when known
+    if sample.source_folder is None:
+        sample.source_folder = folder if folder is not None else _folder_of(sample.source_path)
     sid = _make_sample_id(sample)
     sample.sample_id = sid
-    initial_group = folder or "ungrouped"
+    initial_group = loader_group or folder or sample.source_folder or "ungrouped"
     sample.group = initial_group
     st.session_state["samples"][sid] = sample
     st.session_state["groups"].setdefault(sid, initial_group)
+    st.session_state["subgroups"].setdefault(sid, sample.subgroup or "")
+    # Auto-register discovered groups so they appear in the group dropdowns.
+    defs = st.session_state["group_defs"]
+    if initial_group and initial_group not in defs:
+        defs.append(initial_group)
     return sid
 
 
@@ -167,10 +182,13 @@ def _load_path(path: str) -> list[str]:
         try:
             mtime, size = _fingerprint(p)
             if p.lower().endswith(".atx"):
-                # Each .atx is its own container; group by the .atx filename.
-                atx_group = os.path.splitext(os.path.basename(p))[0]
+                # ATX samples carry their Attune group (from experiment.xml) in
+                # sample.group; _store_sample prefers that. Fall back to the
+                # .atx filename only if a sample has no group.
+                atx_fallback = os.path.splitext(os.path.basename(p))[0]
                 for s in _cached_load_atx(p, mtime, size):
-                    loaded.append(_store_sample(s.with_data(s.data), folder=atx_group))
+                    copy = s.with_data(s.data)
+                    loaded.append(_store_sample(copy, folder=atx_fallback))
             else:
                 s = _cached_load_fcs(p, mtime, size)
                 loaded.append(_store_sample(s.with_data(s.data), folder=fld))
@@ -214,9 +232,9 @@ def _tab_load() -> None:
                     tmp = os.path.join(".", uf.name)
                     with open(tmp, "wb") as fh:
                         fh.write(raw)
-                    atx_group = os.path.splitext(uf.name)[0]
+                    atx_fallback = os.path.splitext(uf.name)[0]
                     for s in load_atx(tmp):
-                        _store_sample(s, folder=atx_group)
+                        _store_sample(s, folder=atx_fallback)
                 else:
                     nm = os.path.splitext(uf.name)[0]
                     _store_sample(load_fcs_bytes(raw, name=nm), folder="uploaded")
@@ -229,13 +247,54 @@ def _tab_load() -> None:
         st.info("No samples loaded yet.")
         return
 
+    subgroups: dict[str, str] = st.session_state["subgroups"]
+
+    # ====================================================================
+    # Group setup: define group (and optional subgroup) names
+    # ====================================================================
+    with st.expander("⚙️ Group setup — define group & subgroup names", expanded=False):
+        st.caption(
+            "List group names (one per line). Groups found in loaded files "
+            "(including Attune .atx groups) are added automatically. Optionally "
+            "define subgroups for finer splits, e.g. a timepoint within a genotype."
+        )
+        defs_text = st.text_area(
+            "Group names",
+            value="\n".join(st.session_state["group_defs"]),
+            key="group_defs_text",
+            height=120,
+        )
+        new_defs = [ln.strip() for ln in defs_text.splitlines() if ln.strip()]
+        # Keep order, drop duplicates.
+        seen: set[str] = set()
+        st.session_state["group_defs"] = [
+            g for g in new_defs if not (g in seen or seen.add(g))
+        ]
+
+        sg_group = st.selectbox(
+            "Define subgroups for group",
+            ["(select)"] + st.session_state["group_defs"],
+            key="sg_group_pick",
+        )
+        if sg_group != "(select)":
+            cur = st.session_state["subgroup_defs"].get(sg_group, [])
+            sg_text = st.text_area(
+                f"Subgroup names for '{sg_group}' (one per line)",
+                value="\n".join(cur), key=f"sgdef_{sg_group}", height=90,
+            )
+            st.session_state["subgroup_defs"][sg_group] = [
+                ln.strip() for ln in sg_text.splitlines() if ln.strip()
+            ]
+
+    group_options = st.session_state["group_defs"] or ["ungrouped"]
+
     st.markdown("#### Loaded samples & group assignment")
 
     # --- search + display options ---------------------------------------
     opt1, opt2 = st.columns([3, 2])
     with opt1:
         query = st.text_input(
-            "🔍 Filter samples (shows only names containing this text)",
+            "🔍 Filter samples (matches sample name, group, or folder)",
             key="load_search",
         ).strip().lower()
     with opt2:
@@ -245,63 +304,90 @@ def _tab_load() -> None:
         )
     show_folder = st.session_state["show_folder"]
 
-    # Filtered list of (sample_id, Sample).
-    visible = [
-        (sid, s) for sid, s in samples.items()
-        if query in s.name.lower()
-        or query in str(groups.get(sid, "")).lower()
-        or query in str(s.source_folder or "").lower()
-    ]
+    # Filtered list of (sample_id, Sample). Empty query shows everything.
+    def _matches(sid: str, s: Sample) -> bool:
+        if not query:
+            return True
+        hay = " ".join([
+            s.name.lower(),
+            str(groups.get(sid, "")).lower(),
+            str(subgroups.get(sid, "")).lower(),
+            str(s.source_folder or "").lower(),
+        ])
+        return query in hay
+
+    visible = [(sid, s) for sid, s in samples.items() if _matches(sid, s)]
 
     st.caption(
         f"{len(visible)} of {len(samples)} samples shown. "
-        "Edit the Group column (press Enter) to regroup. Same-named samples from "
-        "different folders are kept separate."
+        "Use the Group/Subgroup dropdowns to reassign. Same-named samples from "
+        "different groups are kept separate."
     )
 
-    # --- bulk group assignment for all visible samples ------------------
-    bulk1, bulk2 = st.columns([3, 1])
+    # --- bulk assignment for all shown samples (dropdown-driven) --------
+    bulk1, bulk2, bulk3 = st.columns([2, 2, 1])
     with bulk1:
-        bulk_group = st.text_input(
-            "Assign a group to ALL shown samples", key="bulk_group",
-            placeholder="e.g. 24h",
+        bulk_group = st.selectbox(
+            "Assign group to ALL shown", group_options, key="bulk_group_sel"
         )
     with bulk2:
+        bulk_sub_opts = ["(none)"] + st.session_state["subgroup_defs"].get(bulk_group, [])
+        bulk_sub = st.selectbox("…and subgroup", bulk_sub_opts, key="bulk_sub_sel")
+    with bulk3:
         st.write("")
         st.write("")
         if st.button("Apply to shown", use_container_width=True):
-            g = bulk_group.strip()
-            if g:
-                for sid, _s in visible:
-                    groups[sid] = g
-                st.success(f"Assigned {len(visible)} sample(s) to group '{g}'.")
-                st.rerun()
+            for sid, _s in visible:
+                groups[sid] = bulk_group
+                samples[sid].group = bulk_group
+                sub = "" if bulk_sub == "(none)" else bulk_sub
+                subgroups[sid] = sub
+                samples[sid].subgroup = sub or None
+            st.success(f"Assigned {len(visible)} sample(s) to '{bulk_group}'.")
+            st.rerun()
 
-    # --- editable table (keyed by sample_id, hidden from the user) ------
+    # --- editable table with dropdown Group/Subgroup columns ------------
     rows = [
         {
             "_id": sid,
             "Sample": s.name,
             "Folder": s.source_folder or "",
             "Events": s.n_events,
-            "Group": groups.get(sid, "ungrouped"),
+            "Group": groups.get(sid, group_options[0]),
+            "Subgroup": subgroups.get(sid, ""),
         }
         for sid, s in visible
     ]
+    # Build the union of allowed subgroup values across all defined groups so
+    # the dropdown column has a valid option set.
+    all_subs = sorted({
+        sub for subs in st.session_state["subgroup_defs"].values() for sub in subs
+    })
     edited = st.data_editor(
         pd.DataFrame(rows),
         hide_index=True,
         use_container_width=True,
         disabled=["_id", "Sample", "Folder", "Events"],
-        column_config={"_id": None},  # hide the internal id column
+        column_config={
+            "_id": None,  # hidden internal id
+            "Group": st.column_config.SelectboxColumn(
+                "Group", options=group_options, required=True,
+            ),
+            "Subgroup": st.column_config.SelectboxColumn(
+                "Subgroup", options=[""] + all_subs, required=False,
+            ),
+        },
         key="sample_table",
     )
     for _, r in edited.iterrows():
         sid = r["_id"]
-        new_group = str(r["Group"]).strip() or "ungrouped"
+        new_group = str(r["Group"]).strip() or group_options[0]
+        new_sub = str(r["Subgroup"] or "").strip()
         groups[sid] = new_group
+        subgroups[sid] = new_sub
         if sid in samples:
             samples[sid].group = new_group
+            samples[sid].subgroup = new_sub or None
 
     with st.expander("Channel / parameter details"):
         sid_sel = st.selectbox(
