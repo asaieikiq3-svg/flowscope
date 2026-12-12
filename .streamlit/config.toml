@@ -1,0 +1,10 @@
+# FlowScope Streamlit configuration.
+
+[server]
+# Raise the uploader limit from the 200 MB default to 2 GB so large FCS/ATX
+# files can be uploaded. (Running locally, loading by folder path is faster and
+# has no size limit — the uploader is a fallback.)
+maxUploadSize = 2048
+
+[theme]
+base = "light"
