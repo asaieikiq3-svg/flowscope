@@ -3,6 +3,19 @@
 Run locally:
 
     streamlit run app.py
+
+The app is organised as tabs:
+
+1. **Load**        : read .fcs / .atx from a local folder or the uploader,
+                     assign group labels.
+2. **Plots & Gates**: pick channels + transform, draw rectangle/ellipse/polygon/
+                     quadrant gates, and read off count / %parent / MFI.
+3. **Overlay**     : overlay 1-D histograms across samples or groups.
+4. **Statistics**  : compare a gated metric (count, %parent, MFI) between groups
+                     with the appropriate parametric / non-parametric test.
+5. **Export**      : download any figure as PDF / SVG / PNG and tables as CSV.
+
+All heavy logic lives in the ``flowscope`` package; this file is orchestration.
 """
 
 from __future__ import annotations
@@ -42,6 +55,28 @@ from flowscope.plotting import (
 st.set_page_config(page_title="FlowScope", layout="wide")
 apply_nature_style()
 
+
+# --------------------------------------------------------------------------
+# Cached file reading
+# --------------------------------------------------------------------------
+# File contents on disk are immutable for a given (path, mtime, size), so we can
+# safely cache the parsed result and avoid re-reading large FCS/ATX files on
+# every Streamlit rerun. This is the main load-speed win.
+
+@st.cache_data(show_spinner=False, max_entries=256)
+def _cached_load_fcs(path: str, _mtime: float, _size: int) -> Sample:
+    return load_fcs(path)
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def _cached_load_atx(path: str, _mtime: float, _size: int) -> list[Sample]:
+    return load_atx(path)
+
+
+def _fingerprint(path: str) -> tuple[float, int]:
+    stt = os.stat(path)
+    return stt.st_mtime, stt.st_size
+
 TRANSFORM_DEFAULTS = {
     "linear": {},
     "log10": {"floor": 1.0},
@@ -49,43 +84,102 @@ TRANSFORM_DEFAULTS = {
     "logicle": {"T": 262144.0, "W": 1.0, "M": 4.5, "A": 0.0},
 }
 
+
+# --------------------------------------------------------------------------
+# Session state
+# --------------------------------------------------------------------------
+
 def _init_state() -> None:
-    st.session_state.setdefault("samples", {})
-    st.session_state.setdefault("groups", {})
-    st.session_state.setdefault("gates", {})
+    # samples and groups are keyed by a stable unique sample_id (NOT by name),
+    # so two files with the same sample name never collide or overwrite.
+    st.session_state.setdefault("samples", {})       # sample_id -> Sample
+    st.session_state.setdefault("groups", {})        # sample_id -> group label
+    st.session_state.setdefault("gates", {})         # gate name -> Gate
     st.session_state.setdefault("last_fig", None)
+    st.session_state.setdefault("_id_counter", 0)
+    st.session_state.setdefault("show_folder", False)
+
 
 _init_state()
 
-def _store_sample(sample: Sample) -> None:
-    st.session_state["samples"][sample.name] = sample
-    st.session_state["groups"].setdefault(sample.name, "ungrouped")
+
+def _folder_of(path: Optional[str]) -> Optional[str]:
+    """Folder name a sample came from (used as the initial group)."""
+    if not path:
+        return None
+    parent = os.path.dirname(path)
+    return os.path.basename(parent) if parent else None
+
+
+def _make_sample_id(sample: Sample) -> str:
+    """Build a stable, unique id from the source path (fallback: counter).
+
+    Using the full source path keeps the id stable across reruns and unique
+    per file, which is what fixes the same-name collision.
+    """
+    if sample.source_path:
+        base = f"{sample.source_path}::{sample.name}"
+    else:
+        st.session_state["_id_counter"] += 1
+        base = f"{sample.name}#{st.session_state['_id_counter']}"
+    # Ensure uniqueness even if the same path is loaded twice.
+    sid = base
+    i = 1
+    while sid in st.session_state["samples"] and st.session_state["samples"][sid] is not sample:
+        i += 1
+        sid = f"{base}#{i}"
+    return sid
+
+
+def _store_sample(sample: Sample, folder: Optional[str] = None) -> str:
+    """Register a sample under a unique id; seed its group from the folder."""
+    folder = folder if folder is not None else _folder_of(sample.source_path)
+    sample.source_folder = folder
+    sid = _make_sample_id(sample)
+    sample.sample_id = sid
+    initial_group = folder or "ungrouped"
+    sample.group = initial_group
+    st.session_state["samples"][sid] = sample
+    st.session_state["groups"].setdefault(sid, initial_group)
+    return sid
+
+
+# --------------------------------------------------------------------------
+# Loading
+# --------------------------------------------------------------------------
 
 def _load_path(path: str) -> list[str]:
+    """Load a file or a whole folder of .fcs/.atx; return loaded sample ids."""
     loaded: list[str] = []
+    paths: list[str]
     if os.path.isdir(path):
         paths = sorted(
             glob.glob(os.path.join(path, "*.fcs"))
             + glob.glob(os.path.join(path, "*.atx"))
         )
+        folder_name = os.path.basename(os.path.normpath(path))
     else:
         paths = [path]
+        folder_name = None
 
     for p in paths:
+        fld = folder_name if folder_name is not None else _folder_of(p)
         try:
+            mtime, size = _fingerprint(p)
             if p.lower().endswith(".atx"):
-                for s in load_atx(p):
-                    _store_sample(s)
-                    loaded.append(s.name)
+                # Each .atx is its own container; group by the .atx filename.
+                atx_group = os.path.splitext(os.path.basename(p))[0]
+                for s in _cached_load_atx(p, mtime, size):
+                    loaded.append(_store_sample(s.with_data(s.data), folder=atx_group))
             else:
-                s = load_fcs(p)
-                _store_sample(s)
-                loaded.append(s.name)
+                s = _cached_load_fcs(p, mtime, size)
+                loaded.append(_store_sample(s.with_data(s.data), folder=fld))
         except AtxFormatError as e:
             st.error(str(e))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             st.error(f"Failed to load {os.path.basename(p)}: {e}")
     return loaded
+
 
 def _tab_load() -> None:
     st.subheader("1. Load data")
@@ -98,7 +192,7 @@ def _tab_load() -> None:
     with col1:
         path = st.text_input(
             "Local file or folder path",
-            placeholder="C:\\data\\experiment1  or  C:\\data\\sample.fcs",
+            placeholder="/data/experiment1  or  /data/sample.fcs  or  /data/export.atx",
         )
     with col2:
         st.write("")
@@ -120,46 +214,105 @@ def _tab_load() -> None:
                     tmp = os.path.join(".", uf.name)
                     with open(tmp, "wb") as fh:
                         fh.write(raw)
+                    atx_group = os.path.splitext(uf.name)[0]
                     for s in load_atx(tmp):
-                        _store_sample(s)
+                        _store_sample(s, folder=atx_group)
                 else:
                     nm = os.path.splitext(uf.name)[0]
-                    _store_sample(load_fcs_bytes(raw, name=nm))
-            except Exception as e:
+                    _store_sample(load_fcs_bytes(raw, name=nm), folder="uploaded")
+            except Exception as e:  # noqa: BLE001
                 st.error(f"{uf.name}: {e}")
 
     samples: dict[str, Sample] = st.session_state["samples"]
+    groups: dict[str, str] = st.session_state["groups"]
     if not samples:
         st.info("No samples loaded yet.")
         return
 
     st.markdown("#### Loaded samples & group assignment")
+
+    # --- search + display options ---------------------------------------
+    opt1, opt2 = st.columns([3, 2])
+    with opt1:
+        query = st.text_input(
+            "🔍 Filter samples (shows only names containing this text)",
+            key="load_search",
+        ).strip().lower()
+    with opt2:
+        st.session_state["show_folder"] = st.checkbox(
+            "Show source folder in labels", value=st.session_state["show_folder"],
+            help="Append the origin folder, e.g. 'SampleA [24h] (folder_0h)'.",
+        )
+    show_folder = st.session_state["show_folder"]
+
+    # Filtered list of (sample_id, Sample).
+    visible = [
+        (sid, s) for sid, s in samples.items()
+        if query in s.name.lower()
+        or query in str(groups.get(sid, "")).lower()
+        or query in str(s.source_folder or "").lower()
+    ]
+
     st.caption(
-        "Assign a group label to each sample (used by the Statistics tab). "
-        "Edit the Group column, then press Enter."
+        f"{len(visible)} of {len(samples)} samples shown. "
+        "Edit the Group column (press Enter) to regroup. Same-named samples from "
+        "different folders are kept separate."
     )
+
+    # --- bulk group assignment for all visible samples ------------------
+    bulk1, bulk2 = st.columns([3, 1])
+    with bulk1:
+        bulk_group = st.text_input(
+            "Assign a group to ALL shown samples", key="bulk_group",
+            placeholder="e.g. 24h",
+        )
+    with bulk2:
+        st.write("")
+        st.write("")
+        if st.button("Apply to shown", use_container_width=True):
+            g = bulk_group.strip()
+            if g:
+                for sid, _s in visible:
+                    groups[sid] = g
+                st.success(f"Assigned {len(visible)} sample(s) to group '{g}'.")
+                st.rerun()
+
+    # --- editable table (keyed by sample_id, hidden from the user) ------
     rows = [
         {
-            "Sample": name,
+            "_id": sid,
+            "Sample": s.name,
+            "Folder": s.source_folder or "",
             "Events": s.n_events,
-            "Channels": s.n_channels,
-            "Group": st.session_state["groups"].get(name, "ungrouped"),
+            "Group": groups.get(sid, "ungrouped"),
         }
-        for name, s in samples.items()
+        for sid, s in visible
     ]
     edited = st.data_editor(
         pd.DataFrame(rows),
         hide_index=True,
         use_container_width=True,
-        disabled=["Sample", "Events", "Channels"],
+        disabled=["_id", "Sample", "Folder", "Events"],
+        column_config={"_id": None},  # hide the internal id column
         key="sample_table",
     )
     for _, r in edited.iterrows():
-        st.session_state["groups"][r["Sample"]] = str(r["Group"]).strip() or "ungrouped"
+        sid = r["_id"]
+        new_group = str(r["Group"]).strip() or "ungrouped"
+        groups[sid] = new_group
+        if sid in samples:
+            samples[sid].group = new_group
 
     with st.expander("Channel / parameter details"):
-        sel = st.selectbox("Sample", list(samples.keys()), key="detail_sample")
-        s = samples[sel]
+        sid_sel = st.selectbox(
+            "Sample",
+            [sid for sid, _ in visible] or list(samples.keys()),
+            format_func=lambda sid: samples[sid].display_label(
+                groups.get(sid), show_folder
+            ),
+            key="detail_sample",
+        )
+        s = samples[sid_sel]
         st.dataframe(
             pd.DataFrame(
                 [
@@ -178,6 +331,11 @@ def _tab_load() -> None:
         if spillover_from_metadata(s) is not None:
             st.caption("A spillover/compensation matrix is embedded in this sample.")
 
+
+# --------------------------------------------------------------------------
+# Transform helpers
+# --------------------------------------------------------------------------
+
 def _transform_controls(key: str) -> tuple[str, dict]:
     name = st.selectbox(
         "Scale transform", list(TRANSFORM_DEFAULTS.keys()), index=3, key=f"tf_{key}"
@@ -195,8 +353,35 @@ def _transform_controls(key: str) -> tuple[str, dict]:
         params["A"] = c2.number_input("A (neg. dec.)", 0.0, 4.0, 0.0, key=f"A_{key}")
     return name, params
 
+
 def _tx(sample: Sample, channel: str, name: str, params: dict) -> np.ndarray:
     return apply_transform(sample.values(channel), name, **params)
+
+
+# --------------------------------------------------------------------------
+# Shared sample-picker helpers (all keyed by sample_id)
+# --------------------------------------------------------------------------
+
+def _label_for(sid: str) -> str:
+    """Current display label for a sample id, honouring the folder toggle."""
+    samples = st.session_state["samples"]
+    groups = st.session_state["groups"]
+    s = samples[sid]
+    return s.display_label(groups.get(sid), st.session_state.get("show_folder", False))
+
+
+def _pick_one_sample(key: str, label: str = "Sample") -> Optional[str]:
+    """A single-sample selectbox that returns a sample_id."""
+    samples = st.session_state["samples"]
+    ids = list(samples.keys())
+    if not ids:
+        return None
+    return st.selectbox(label, ids, format_func=_label_for, key=key)
+
+
+# --------------------------------------------------------------------------
+# Plots & gates
+# --------------------------------------------------------------------------
 
 def _build_gate(kind: str, xch: str, ych: str) -> Optional[Gate]:
     st.markdown("**Gate geometry** (values in the transformed/display scale shown on the axes)")
@@ -245,6 +430,7 @@ def _build_gate(kind: str, xch: str, ych: str) -> Optional[Gate]:
         )
     return None
 
+
 def _tab_plots() -> None:
     st.subheader("2. Plots & gating")
     samples: dict[str, Sample] = st.session_state["samples"]
@@ -252,8 +438,10 @@ def _tab_plots() -> None:
         st.info("Load data first.")
         return
 
-    sample_name = st.selectbox("Sample", list(samples.keys()), key="plot_sample")
-    sample = samples[sample_name]
+    sid = _pick_one_sample("plot_sample")
+    if sid is None:
+        return
+    sample = samples[sid]
 
     if st.checkbox("Apply embedded compensation (if present)", value=True, key="comp_on"):
         sample = auto_compensate(sample)
@@ -264,6 +452,8 @@ def _tab_plots() -> None:
         names = sample.display_names
         xch = st.selectbox("X channel", names, key="xch")
         xraw = sample.channel_names[names.index(xch)]
+        # Always define a Y channel so gating (which needs two channels) has a
+        # bound reference even while a 1-D histogram is shown.
         ych = xch
         yraw = xraw
         if plot_kind != "Histogram (1-D)":
@@ -301,6 +491,8 @@ def _tab_plots() -> None:
     )
     gate = _build_gate(gate_kind, xraw, yraw)
     if gate is not None and st.button("Compute gate statistics"):
+        # Gate operates in the transformed display space, so build a transformed
+        # view of the sample for evaluation.
         tx_x = _tx(sample, xraw, tname, tparams)
         tx_y = _tx(sample, yraw, tname, tparams)
         mask = gate.contains(tx_x, tx_y)
@@ -309,6 +501,7 @@ def _tab_plots() -> None:
             f"Events in gate: **{n_in:,}** / {sample.n_events:,} "
             f"({100.0 * n_in / sample.n_events:.2f}% of parent)"
         )
+        # MFI of the gated population on each plotted channel (raw scale).
         if n_in > 0:
             gx = sample.values(xraw)[mask]
             gy = sample.values(yraw)[mask]
@@ -322,6 +515,11 @@ def _tab_plots() -> None:
                 ),
                 hide_index=True,
             )
+
+
+# --------------------------------------------------------------------------
+# Overlay histograms
+# --------------------------------------------------------------------------
 
 def _tab_overlay() -> None:
     st.subheader("3. Overlay histograms")
@@ -343,27 +541,33 @@ def _tab_overlay() -> None:
 
     series: list[tuple[str, np.ndarray]] = []
     if mode == "Sample":
+        ids = list(samples.keys())
         chosen = st.multiselect(
-            "Samples to overlay", list(samples.keys()),
-            default=list(samples.keys())[:4], key="ov_samples",
+            "Samples to overlay", ids, default=ids[:4],
+            format_func=_label_for, key="ov_samples",
         )
-        for nm in chosen:
-            s = samples[nm]
+        for sid in chosen:
+            s = samples[sid]
             raw = s.channel_names[s.display_names.index(channel)]
-            series.append((nm, apply_transform(s.values(raw), tname, **tparams)))
+            series.append((_label_for(sid), apply_transform(s.values(raw), tname, **tparams)))
     else:
-        groups: dict[str, list[np.ndarray]] = {}
-        for nm, s in samples.items():
-            g = st.session_state["groups"].get(nm, "ungrouped")
+        bygroup: dict[str, list[np.ndarray]] = {}
+        for sid, s in samples.items():
+            g = st.session_state["groups"].get(sid, "ungrouped")
             raw = s.channel_names[s.display_names.index(channel)]
-            groups.setdefault(g, []).append(apply_transform(s.values(raw), tname, **tparams))
-        for g, arrs in groups.items():
+            bygroup.setdefault(g, []).append(apply_transform(s.values(raw), tname, **tparams))
+        for g, arrs in bygroup.items():
             series.append((g, np.concatenate(arrs)))
 
     if series:
         fig = overlay_histogram(series, bins=bins, xlabel=channel, normalize=normalize)
         st.pyplot(fig, use_container_width=True)
         st.session_state["last_fig"] = fig
+
+
+# --------------------------------------------------------------------------
+# Statistics
+# --------------------------------------------------------------------------
 
 def _metric_value(sample: Sample, channel_raw: str, metric: str) -> float:
     v = sample.values(channel_raw)
@@ -376,6 +580,7 @@ def _metric_value(sample: Sample, channel_raw: str, metric: str) -> float:
     if metric == "Event count":
         return float(v.size)
     return float("nan")
+
 
 def _tab_stats() -> None:
     st.subheader("4. Group statistics")
@@ -398,14 +603,15 @@ def _tab_stats() -> None:
             "Assume equal variance (Student's t instead of Welch's)", value=False
         )
 
+    # Collect per-sample metric values grouped by the current group label.
     grouped: dict[str, list[float]] = {}
     per_sample_rows = []
-    for nm, s in samples.items():
-        g = st.session_state["groups"].get(nm, "ungrouped")
+    for sid, s in samples.items():
+        g = st.session_state["groups"].get(sid, "ungrouped")
         raw = s.channel_names[s.display_names.index(channel)]
         val = _metric_value(s, raw, metric)
         grouped.setdefault(g, []).append(val)
-        per_sample_rows.append({"Sample": nm, "Group": g, metric: val})
+        per_sample_rows.append({"Sample": s.name, "Group": g, metric: val})
 
     st.markdown("#### Per-sample values")
     df = pd.DataFrame(per_sample_rows)
@@ -453,6 +659,11 @@ def _tab_stats() -> None:
     st.pyplot(fig, use_container_width=True)
     st.session_state["last_fig"] = fig
 
+
+# --------------------------------------------------------------------------
+# Export
+# --------------------------------------------------------------------------
+
 def _tab_export() -> None:
     st.subheader("5. Export")
     fig = st.session_state.get("last_fig")
@@ -479,6 +690,11 @@ def _tab_export() -> None:
             file_name="flowscope_stats.csv",
             mime="text/csv",
         )
+
+
+# --------------------------------------------------------------------------
+# Layout
+# --------------------------------------------------------------------------
 
 st.title("FlowScope")
 st.caption(
