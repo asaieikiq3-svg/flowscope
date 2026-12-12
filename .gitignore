@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Data (don't commit raw flow data)
+*.fcs
+*.atx
+
+# OS
+.DS_Store
+
+.venv/
+setup.ps1
+setup2.ps1
+setup3.ps1
