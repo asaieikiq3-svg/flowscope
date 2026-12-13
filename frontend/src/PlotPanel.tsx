@@ -11,6 +11,9 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
   const [cols, setCols] = useState(2);
   const [seq, setSeq] = useState(0);
   const [dragId, setDragId] = useState<number | null>(null);
+  // A plot cell is only draggable while its drag handle is held, so dragging a
+  // gate vertex never starts a card reorder.
+  const [armedPid, setArmedPid] = useState<number | null>(null);
 
   useEffect(() => {
     api.transforms().then((r) => setTransforms(r.transforms)).catch(() => {});
@@ -115,8 +118,12 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
             <div
               key={spec.pid}
               className={`plot-cell${dragId === spec.pid ? " dragging" : ""}`}
-              draggable
+              draggable={armedPid === spec.pid}
               onDragStart={() => setDragId(spec.pid)}
+              onDragEnd={() => {
+                setDragId(null);
+                setArmedPid(null);
+              }}
               onDragOver={(e) => e.preventDefault()}
               onDrop={() => onDrop(spec.pid)}
             >
@@ -127,6 +134,7 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
                 onChange={(patch) => update(spec.pid, patch)}
                 onDelete={() => remove(spec.pid)}
                 onCreateChild={(gate) => addChild(spec, gate)}
+                onArmDrag={() => setArmedPid(spec.pid)}
               />
             </div>
           ))}

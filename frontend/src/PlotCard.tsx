@@ -31,6 +31,7 @@ export function PlotCard({
   onChange,
   onDelete,
   onCreateChild,
+  onArmDrag,
 }: {
   spec: PlotSpec;
   samples: SampleMeta[];
@@ -38,6 +39,7 @@ export function PlotCard({
   onChange: (patch: Partial<PlotSpec>) => void;
   onDelete: () => void;
   onCreateChild: (parentGate: ParentGate) => void;
+  onArmDrag: () => void;
 }) {
   const [data, setData] = useState<PlotData | null>(null);
   const [err, setErr] = useState("");
@@ -109,7 +111,13 @@ export function PlotCard({
   return (
     <div className="plot-card">
       <div className="plot-card-header">
-        <span className="drag-handle" title="Drag to reorder">⠿</span>
+        <span
+          className="drag-handle"
+          title="Drag to reorder"
+          onMouseDown={onArmDrag}
+        >
+          ⠿
+        </span>
         <span className="plot-card-title">
           {spec.depth > 0 && <span className="depth-badge" title="Child gate">↳{spec.depth}</span>}
           {kind === "density" ? "Density" : "Histogram"}
