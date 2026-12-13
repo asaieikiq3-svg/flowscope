@@ -1,13 +1,12 @@
 @echo off
 REM ============================================================
 REM  FlowScope web app launcher (React + Python API).
-REM  Double-click to start the backend and frontend. Each server
-REM  runs in its OWN window so neither can be stopped by accident.
+REM  Starts the backend and frontend, each in its own window via
+REM  small helper scripts (avoids fragile nested quoting).
 REM  First run installs dependencies; later runs skip that.
 REM ============================================================
 
 cd /d "%~dp0"
-set "ROOT=%~dp0"
 
 REM --- Python backend deps (reuses the root .venv) ---
 if not exist ".venv\Scripts\activate.bat" (
@@ -26,16 +25,14 @@ if not exist "frontend\node_modules" (
     popd
 )
 
-REM --- Backend API in its own window (leave it open, do not touch) ---
+REM --- Launch each server in its own window via a helper script ---
 echo [FlowScope] Starting backend API  -> window "FlowScope API"  (http://127.0.0.1:8000)
-start "FlowScope API" cmd /k "cd /d "%ROOT%" && call .venv\Scripts\activate.bat && uvicorn backend.main:app --port 8000"
+start "FlowScope API" cmd /k "%~dp0_run_api.bat"
 
-REM --- Frontend dev server in its own window (leave it open, do not touch) ---
 echo [FlowScope] Starting frontend    -> window "FlowScope Web"  (http://localhost:5173)
-start "FlowScope Web" cmd /k "cd /d "%ROOT%frontend" && npm run dev"
+start "FlowScope Web" cmd /k "%~dp0_run_web.bat"
 
-REM --- Wait for Vite to come up, then open the browser from THIS window ---
-REM (A plain timeout + start here is more reliable than a nested cmd /c.)
+REM --- Wait for Vite to come up, then open the browser ---
 echo [FlowScope] Waiting for the frontend to start, then opening the browser...
 timeout /t 8 >nul
 start "" "http://localhost:5173"
