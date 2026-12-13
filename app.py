@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import glob
 import io
+import json
 import os
 from typing import Optional
 
@@ -45,6 +46,7 @@ from flowscope.channels import group_by_detector, parse_label, split_channel
 from flowscope.i18n import tr
 from flowscope.io import Sample, load_atx, load_fcs, load_fcs_bytes
 from flowscope.io.atx_loader import AtxFormatError
+from flowscope.session import apply_session, build_session, session_paths
 from flowscope.plotting import (
     apply_nature_style,
     density_plot,
@@ -117,6 +119,7 @@ def _init_state() -> None:
     st.session_state.setdefault("marker_names", {})            # detector -> marker
     st.session_state.setdefault("marker_names_by_origin", {})  # origin -> {detector -> marker}
     st.session_state.setdefault("fluor_names", {})             # detector -> fluorophore (auto)
+    st.session_state.setdefault("loaded_paths", [])            # files/folders loaded (for session restore)
 
 
 def T(key: str, **fmt) -> str:
@@ -233,7 +236,146 @@ def _load_path(path: str) -> list[str]:
             st.error(str(e))
         except Exception as e:  # noqa: BLE001
             st.error(f"Failed to load {os.path.basename(p)}: {e}")
+    # Remember the top-level path (folder or file) for session restore.
+    if loaded:
+        lp = st.session_state["loaded_paths"]
+        if path not in lp:
+            lp.append(path)
     return loaded
+
+
+# --------------------------------------------------------------------------
+# Session save / restore (level 1: settings only)
+# --------------------------------------------------------------------------
+
+SESSIONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sessions")
+_LAST_SESSION = "_last"
+
+
+def _sessions_dir() -> str:
+    os.makedirs(SESSIONS_DIR, exist_ok=True)
+    return SESSIONS_DIR
+
+
+def _session_path(name: str) -> str:
+    safe = "".join(c for c in name if c.isalnum() or c in (" ", "-", "_")).strip()
+    return os.path.join(_sessions_dir(), f"{safe or 'session'}.json")
+
+
+def _save_session(name: str) -> str:
+    """Write the current session to a JSON file; also update '_last'. Returns path."""
+    data = build_session(dict(st.session_state), st.session_state.get("loaded_paths", []))
+    path = _session_path(name)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+    # Mirror to a '_last' slot for one-click restore.
+    with open(_session_path(_LAST_SESSION), "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+    return path
+
+
+def _list_sessions() -> list[str]:
+    d = _sessions_dir()
+    names = []
+    for fn in sorted(os.listdir(d)):
+        if fn.endswith(".json"):
+            stem = fn[:-5]
+            if stem != _LAST_SESSION:
+                names.append(stem)
+    return names
+
+
+def _restore_session(data: dict) -> int:
+    """Re-read the session's paths, then re-apply its settings. Returns #samples."""
+    # Clear current samples so a restore is clean (settings are reapplied after).
+    st.session_state["samples"] = {}
+    st.session_state["loaded_paths"] = []
+    for p in session_paths(data):
+        if os.path.exists(p):
+            _load_path(p)
+        else:
+            st.warning(f"Session path not found, skipped: {p}")
+    apply_session(st.session_state, data)
+    # Re-apply group/subgroup onto the Sample objects (not just the maps).
+    for sid, s in st.session_state["samples"].items():
+        s.group = st.session_state["groups"].get(sid, s.group)
+        s.subgroup = st.session_state["subgroups"].get(sid) or None
+    return len(st.session_state["samples"])
+
+
+def _session_ui() -> None:
+    """Session save/restore UI.
+
+    Two ways, both backed by the same level-1 JSON:
+    - Local (method b, handy for debugging): save to / restore from the
+      ``sessions/`` folder, plus a one-click 'restore last session'.
+    - Portable (method a, for finished use): download the JSON / upload one.
+    """
+    with st.expander(T("session_header"), expanded=False):
+        st.caption(T("session_help"))
+
+        # --- local save / restore (method b) ----------------------------
+        c1, c2, c3 = st.columns([2, 1, 1])
+        with c1:
+            sname = st.text_input(T("session_name"), value="session1", key="session_name")
+        with c2:
+            st.write("")
+            st.write("")
+            if st.button(T("session_save"), use_container_width=True, key="btn_sess_save"):
+                _save_session(sname)
+                st.success(T("session_saved", name=sname))
+        with c3:
+            st.write("")
+            st.write("")
+            last_path = _session_path(_LAST_SESSION)
+            if st.button(T("session_restore_last"), use_container_width=True,
+                         key="btn_sess_last", disabled=not os.path.exists(last_path)):
+                with open(last_path, encoding="utf-8") as fh:
+                    n = _restore_session(json.load(fh))
+                st.success(T("session_restored", name="last", n=n))
+                st.rerun()
+
+        saved = _list_sessions()
+        if saved:
+            r1, r2 = st.columns([3, 1])
+            with r1:
+                pick = st.selectbox(T("session_pick"), saved, key="session_pick")
+            with r2:
+                st.write("")
+                st.write("")
+                if st.button(T("session_restore"), use_container_width=True, key="btn_sess_restore"):
+                    with open(_session_path(pick), encoding="utf-8") as fh:
+                        n = _restore_session(json.load(fh))
+                    st.success(T("session_restored", name=pick, n=n))
+                    st.rerun()
+        else:
+            st.caption(T("session_none"))
+
+        st.divider()
+
+        # --- portable download / upload (method a) ----------------------
+        data = build_session(dict(st.session_state), st.session_state.get("loaded_paths", []))
+        st.download_button(
+            T("session_download"),
+            data=json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8"),
+            file_name=f"{st.session_state.get('session_name', 'session') or 'session'}.flowscope.json",
+            mime="application/json",
+            key="dl_session",
+        )
+        up = st.file_uploader(
+            T("session_upload"), type=["json"], accept_multiple_files=False,
+            key="session_upload",
+        )
+        if up is not None:
+            sig = (up.name, up.size)
+            if st.session_state.get("_last_session_upload") != sig:
+                try:
+                    n = _restore_session(json.loads(up.read().decode("utf-8")))
+                    st.session_state["_last_session_upload"] = sig
+                    st.success(T("session_restored", name=up.name, n=n))
+                    st.rerun()
+                except Exception as e:  # noqa: BLE001
+                    st.error(f"{up.name}: {e}")
 
 
 def _clean_names(series) -> list[str]:
@@ -462,6 +604,8 @@ def _tab_load() -> None:
                 processed.add(sig)
             except Exception as e:  # noqa: BLE001
                 st.error(f"{uf.name}: {e}")
+
+    _session_ui()
 
     samples: dict[str, Sample] = st.session_state["samples"]
     groups: dict[str, str] = st.session_state["groups"]
