@@ -74,3 +74,42 @@ table.samples td { padding: 3px 8px; border-bottom: 1px solid var(--border); }
   width: 120px; padding: 3px 6px; background: #11141a;
   border: 1px solid var(--border); border-radius: 4px; color: var(--text);
 }
+
+/* Plot panel */
+.plot-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-end;
+  margin-bottom: 14px;
+}
+.control { display: flex; flex-direction: column; gap: 4px; }
+.control label { font-size: 11px; }
+select {
+  padding: 6px 8px;
+  background: #11141a;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+}
+.channel-picker { display: flex; flex-direction: column; gap: 4px; }
+.param-buttons { display: flex; gap: 4px; }
+button.seg {
+  padding: 5px 10px;
+  background: #11141a;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+}
+button.seg.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+.plot-area { min-height: 100px; }
+.plot-canvas {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #0b0d12;
+}

@@ -28,10 +28,11 @@ REM --- Start the backend API in its own window ---
 echo [FlowScope] Starting backend API on http://127.0.0.1:8000 ...
 start "FlowScope API" cmd /k ".venv\Scripts\activate.bat && uvicorn backend.main:app --port 8000 --reload"
 
-REM --- Start the frontend dev server (opens the browser) ---
+REM --- Open the browser after a delay, then start the frontend ---
+REM The browser is opened by a short background job so it fires a few seconds
+REM after Vite has had time to come up, while npm run dev runs in this window.
 echo [FlowScope] Starting frontend on http://localhost:5173 ...
-timeout /t 2 >nul
-start "" http://localhost:5173
+start "" cmd /c "timeout /t 6 >nul && start http://localhost:5173"
 pushd frontend
 call npm run dev
 popd
