@@ -229,13 +229,18 @@ def _group_editor(samples: dict, groups: dict) -> None:
     (propagating to every sample); adding a row creates a new group; clearing a
     row removes it (its samples fall back to 'ungrouped')."""
     defs = st.session_state["group_defs"]
-    df = pd.DataFrame({"Group": defs})
+    # Force object (string) dtype; an empty list would otherwise become float64,
+    # which st.data_editor refuses to edit as a TextColumn.
+    df = pd.DataFrame({"Group": pd.Series(defs, dtype="object")})
     edited = st.data_editor(
         df, num_rows="dynamic", hide_index=True, use_container_width=True,
         key="group_defs_editor",
         column_config={"Group": st.column_config.TextColumn(T("col_group"), required=False)},
     )
-    new_names = [str(x).strip() for x in edited["Group"].tolist() if str(x).strip()]
+    new_names = [
+        str(x).strip() for x in edited["Group"].tolist()
+        if pd.notna(x) and str(x).strip()
+    ]
 
     # Position-based rename: compare against previous names row by row.
     for i, old in enumerate(defs):
@@ -262,13 +267,16 @@ def _group_editor(samples: dict, groups: dict) -> None:
 def _shared_subgroup_editor(subgroups: dict, samples: dict) -> None:
     """Editable list of shared subgroup names; editing renames in place."""
     opts = st.session_state["subgroup_opts"]
-    df = pd.DataFrame({"Subgroup": opts})
+    df = pd.DataFrame({"Subgroup": pd.Series(opts, dtype="object")})
     edited = st.data_editor(
         df, num_rows="dynamic", hide_index=True, use_container_width=True,
         key="subgroup_opts_editor",
         column_config={"Subgroup": st.column_config.TextColumn(T("col_subgroup"), required=False)},
     )
-    new_names = [str(x).strip() for x in edited["Subgroup"].tolist() if str(x).strip()]
+    new_names = [
+        str(x).strip() for x in edited["Subgroup"].tolist()
+        if pd.notna(x) and str(x).strip()
+    ]
     for i, old in enumerate(opts):
         if i < len(new_names) and new_names[i] != old:
             # Rename this subgroup wherever it's assigned.
@@ -289,14 +297,17 @@ def _pergroup_subgroup_editor(group: str) -> None:
     """Editable list of subgroups specific to one group."""
     sgbg = st.session_state["subgroup_by_group"]
     cur = sgbg.get(group, [])
-    df = pd.DataFrame({"Subgroup": cur})
+    df = pd.DataFrame({"Subgroup": pd.Series(cur, dtype="object")})
     edited = st.data_editor(
         df, num_rows="dynamic", hide_index=True, use_container_width=True,
         key=f"pergroup_editor_{group}",
         column_config={"Subgroup": st.column_config.TextColumn(
             T("col_subgroup"), required=False)},
     )
-    new_names = [str(x).strip() for x in edited["Subgroup"].tolist() if str(x).strip()]
+    new_names = [
+        str(x).strip() for x in edited["Subgroup"].tolist()
+        if pd.notna(x) and str(x).strip()
+    ]
     seen: set[str] = set()
     sgbg[group] = [s for s in new_names if not (s in seen or seen.add(s))]
 
