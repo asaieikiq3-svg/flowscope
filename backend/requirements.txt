@@ -1,0 +1,5 @@
+# Backend API dependencies (in addition to the analysis libs in the root
+# requirements.txt). The backend reuses the existing `flowscope` package.
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2.6

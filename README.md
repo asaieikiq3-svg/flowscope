@@ -79,3 +79,30 @@ tests/                  # 解析ロジックの単体テスト
 ```bash
 python -m pytest tests/ -q
 ```
+
+---
+
+## 新UI（React + Python API）— 開発中
+
+「最強の FlowJo」を目指した新しいインタラクティブUI。既存の Streamlit 版
+(`app.py`) はそのまま残しており、新UIは別構成で並行開発しています。
+
+- `backend/` : FastAPI。既存の `flowscope` パッケージを API 化（FCS/ATX 読み込み・
+  変換・ゲート・統計をローカルの Python が担当）。
+- `frontend/` : React + TypeScript + Vite。インタラクティブな描画・操作を担当。
+
+### 起動（Windows）
+
+初回だけ Node.js のインストールが必要です（https://nodejs.org の LTS）。
+
+**`start_webapp.bat` をダブルクリック**すると、Python API とフロントエンドを
+まとめて起動し、ブラウザで `http://localhost:5173` が開きます。初回は依存関係の
+インストールで少し時間がかかります。
+
+### 構成（M1 時点）
+
+- Load: ローカルパスを指定して FCS/ATX を読み込み
+- Samples: 読み込み元（📁）→ グループ の折りたたみツリーで一覧表示、グループ編集
+
+以降、インタラクティブ描画（M2）、マウスゲーティング（M3）、オーバーレイ・統計・
+エクスポート（M4）と段階的に拡張予定です。
