@@ -52,6 +52,7 @@ class Sample:
     metadata: dict[str, str] = field(default_factory=dict)
     source_path: Optional[str] = None     # original file on disk, if any
     group: Optional[str] = None           # user-assigned group label
+    subgroup: Optional[str] = None        # optional finer label within a group
     sample_id: Optional[str] = None       # stable unique key (set by loader/store)
     source_folder: Optional[str] = None   # folder/container name of origin
 
@@ -66,6 +67,8 @@ class Sample:
         label = self.name
         if g:
             label += f" [{g}]"
+            if self.subgroup:
+                label += f"/{self.subgroup}"
         if show_folder and self.source_folder:
             label += f" ({self.source_folder})"
         return label
@@ -117,6 +120,7 @@ class Sample:
             metadata=dict(self.metadata),
             source_path=self.source_path,
             group=self.group,
+            subgroup=self.subgroup,
             sample_id=self.sample_id,
             source_folder=self.source_folder,
         )
