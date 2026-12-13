@@ -35,6 +35,7 @@ export function DensityGatePlot({
   height = 300,
   polygon,
   closed,
+  readOnly = false,
   onPolygonChange,
   onClose,
 }: {
@@ -43,6 +44,7 @@ export function DensityGatePlot({
   height?: number;
   polygon: Pt[];
   closed: boolean;
+  readOnly?: boolean;
   onPolygonChange: (pts: Pt[]) => void;
   onClose: () => void;
 }) {
@@ -125,19 +127,30 @@ export function DensityGatePlot({
   }
 
   function onSvgClick(e: React.MouseEvent) {
-    if (closed || dragIdx !== null) return;
+    if (readOnly || closed || dragIdx !== null) return;
     const { px, py } = localXY(e);
     // Ignore clicks outside the plot area.
     if (px < PAD.left || px > PAD.left + plotW || py < PAD.top || py > PAD.top + plotH)
       return;
+    // Click near the first vertex closes the polygon (>= 3 points).
+    if (polygon.length >= 3) {
+      const first = dataToPx(polygon[0]);
+      const dist = Math.hypot(px - first.px, py - first.py);
+      if (dist <= 10) {
+        onClose();
+        return;
+      }
+    }
     onPolygonChange([...polygon, pxToData(px, py)]);
   }
 
   function onSvgDoubleClick() {
+    if (readOnly) return;
     if (!closed && polygon.length >= 3) onClose();
   }
 
   function onVertexDown(i: number, e: React.MouseEvent) {
+    if (readOnly) return;
     e.stopPropagation();
     setDragIdx(i);
   }
@@ -164,6 +177,7 @@ export function DensityGatePlot({
         className="gate-overlay"
         width={width}
         height={height}
+        style={{ pointerEvents: readOnly ? "none" : "auto", cursor: readOnly ? "default" : "crosshair" }}
         onClick={onSvgClick}
         onDoubleClick={onSvgDoubleClick}
         onMouseMove={onSvgMove}
@@ -183,11 +197,11 @@ export function DensityGatePlot({
             key={i}
             cx={p.px}
             cy={p.py}
-            r={4}
-            fill="#4c8dff"
+            r={i === 0 && !closed ? 6 : 4}
+            fill={i === 0 && !closed ? "#ffd166" : "#4c8dff"}
             stroke="white"
             strokeWidth={1}
-            style={{ cursor: "grab" }}
+            style={{ cursor: readOnly ? "default" : "grab" }}
             onMouseDown={(e) => onVertexDown(i, e)}
           />
         ))}
