@@ -59,3 +59,35 @@ def group_by_detector(channel_names: list[str]) -> dict[str, list[str]]:
 def join_channel(detector: str, param: str) -> str:
     """Inverse of :func:`split_channel`: ``("BL1", "A") -> "BL1-A"``."""
     return f"{detector}-{param}" if param else detector
+
+
+# Attune $PnS labels look like "<marker>-<fluor>-<param>", e.g.
+# "B220-BV421-A", "CXCR5-R-PE-A", "CD45-BV510-H". Scatter/time channels have no
+# fluorophore, e.g. "FSC-A", "Time".
+_LABEL_PARAM_RE = re.compile(r"-(?P<param>[AHW])$", re.IGNORECASE)
+
+
+def parse_label(label: str) -> tuple[str, str]:
+    """Extract ``(marker, fluor)`` from an FCS $PnS label.
+
+    Strategy: drop a trailing ``-A/-H/-W``; split the remainder on the FIRST
+    hyphen into marker (before) and fluorophore (after). A label with no hyphen
+    after stripping the param has no fluorophore.
+
+    Examples::
+
+        "B220-BV421-A"  -> ("B220", "BV421")
+        "CXCR5-R-PE-A"  -> ("CXCR5", "R-PE")   # fluor may contain hyphens
+        "CD45-BV510-H"  -> ("CD45", "BV510")
+        "IgM-FITC-A"    -> ("IgM", "FITC")
+        "FSC-A"         -> ("FSC", "")          # 'A' stripped, no hyphen left
+        "Time"          -> ("Time", "")
+
+    Note: a plain scatter label like "FSC-A" strips to "FSC" (no fluor), which
+    is the intended behaviour — scatter channels carry no dye.
+    """
+    core = _LABEL_PARAM_RE.sub("", label.strip())
+    if "-" in core:
+        marker, fluor = core.split("-", 1)
+        return marker.strip(), fluor.strip()
+    return core, ""

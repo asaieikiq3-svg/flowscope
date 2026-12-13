@@ -41,7 +41,7 @@ from flowscope.analysis import (
     median_fluorescence,
 )
 from flowscope.analysis.compensation import auto_compensate, spillover_from_metadata
-from flowscope.channels import group_by_detector, split_channel
+from flowscope.channels import group_by_detector, parse_label, split_channel
 from flowscope.i18n import tr
 from flowscope.io import Sample, load_atx, load_fcs, load_fcs_bytes
 from flowscope.io.atx_loader import AtxFormatError
@@ -112,9 +112,11 @@ def _init_state() -> None:
     st.session_state.setdefault("group_defs_by_origin", {})   # origin -> [group names]
     st.session_state.setdefault("subgroup_opts_by_origin", {})  # origin -> [subgroup names]
     # Marker (molecule) names per detector. Global applies everywhere; the
-    # per-origin map overrides it for samples from that folder/.atx.
+    # per-origin map overrides it for samples from that folder/.atx. Fluorophore
+    # names are auto-extracted from the FCS $PnS label and not user-editable.
     st.session_state.setdefault("marker_names", {})            # detector -> marker
     st.session_state.setdefault("marker_names_by_origin", {})  # origin -> {detector -> marker}
+    st.session_state.setdefault("fluor_names", {})             # detector -> fluorophore (auto)
 
 
 def T(key: str, **fmt) -> str:
@@ -182,6 +184,16 @@ def _store_sample(
     defs = st.session_state["group_defs"]
     if initial_group and initial_group not in defs:
         defs.append(initial_group)
+    # Auto-extract marker + fluorophore from each detector's $PnS label.
+    fluors = st.session_state["fluor_names"]
+    markers = st.session_state["marker_names"]
+    for c in sample.channels:
+        det, _ = split_channel(c.name)
+        if det in fluors:
+            continue
+        marker, fluor = parse_label(c.label or c.name)
+        fluors[det] = fluor
+        markers.setdefault(det, marker)
     return sid
 
 
@@ -769,103 +781,128 @@ def _pick_one_sample(key: str, label: str = "Sample") -> Optional[str]:
 # Marker (molecule) names and channel display
 # --------------------------------------------------------------------------
 
-def _default_marker(sample: Sample, detector: str) -> str:
-    """Infer a marker name from the FCS $PnS label of a detector's channel.
+def _marker_for(detector: str, origin: Optional[str]) -> str:
+    """Resolve the (editable) marker name for a detector.
 
-    The label (e.g. 'CD45 FITC') minus the detector token is a reasonable
-    default; if nothing is known, return '' (no marker).
-    """
-    for c in sample.channels:
-        det, _ = split_channel(c.name)
-        if det == detector and c.label:
-            lbl = c.label.strip()
-            # Drop a trailing detector token if the vendor embedded it.
-            return lbl
-    return ""
-
-
-def _marker_for(detector: str, origin: Optional[str], sample: Optional[Sample] = None) -> str:
-    """Resolve the marker name for a detector.
-
-    Priority: per-folder override -> global override -> inferred from the FCS
-    label -> ''. ``origin`` selects the per-folder map; ``sample`` enables the
-    label-based default.
+    Priority: per-folder override -> global value (seeded from the $PnS label at
+    load time) -> ''.
     """
     per = st.session_state["marker_names_by_origin"].get(origin or "", {})
     if detector in per and per[detector] != "":
         return per[detector]
-    glob = st.session_state["marker_names"]
-    if detector in glob and glob[detector] != "":
-        return glob[detector]
-    return _default_marker(sample, detector) if sample is not None else ""
+    return st.session_state["marker_names"].get(detector, "")
+
+
+def _fluor_for(detector: str) -> str:
+    """Auto-extracted fluorophore for a detector (not user-editable)."""
+    return st.session_state["fluor_names"].get(detector, "")
+
+
+def _detector_label(detector: str, origin: Optional[str]) -> str:
+    """'marker (fluor)' for a detector, e.g. 'B220 (BV421)'.
+
+    Falls back to just the marker, then the fluor, then the detector name.
+    """
+    marker = _marker_for(detector, origin)
+    fluor = _fluor_for(detector)
+    if marker and fluor:
+        return f"{marker} ({fluor})"
+    if marker:
+        return marker
+    if fluor:
+        return f"{detector} ({fluor})"
+    return detector
 
 
 def _channel_display(sample: Sample, raw_name: str) -> str:
-    """Build the 'marker detector-param' label for a channel (requirement d)."""
-    det, _param = split_channel(raw_name)
-    marker = _marker_for(det, sample.origin, sample)
-    return f"{marker} {raw_name}".strip() if marker else raw_name
+    """Build the channel label used on axes and pickers.
+
+    'marker (fluor)-param', e.g. 'B220 (BV421)-A'. Falls back to the raw channel
+    name for scatter/time channels with no marker/fluor.
+    """
+    det, param = split_channel(raw_name)
+    base = _detector_label(det, sample.origin)
+    if base == det:
+        return raw_name
+    return f"{base}-{param}" if param else base
 
 
 def _marker_editor(sample: Sample, scope: str) -> None:
-    """Edit detector -> marker names for a sample's detectors.
+    """Edit detector -> marker names. Fluorophore is shown read-only.
 
-    ``scope`` is 'all' (write to the global map) or 'folder' (write to this
-    sample's origin map). Committed on an Apply button.
+    ``scope`` is 'all' (global map) or 'folder' (this sample's origin map).
+    Committed on an Apply button. The fluorophore column is auto-extracted from
+    the FCS $PnS label and cannot be edited.
     """
     by_det = group_by_detector(sample.channel_names)
     detectors = list(by_det.keys())
     origin = sample.origin or ""
 
+    # Show which folder "this folder only" refers to.
+    if scope == "folder":
+        st.caption(T("marker_target", origin=origin or "—"))
+
+    dcol, mcol, fcol = T("col_detector"), T("col_marker"), T("col_fluor")
     rows = [
-        {T("col_detector"): det, T("col_marker"): _marker_for(det, origin, sample)}
+        {
+            dcol: det,
+            mcol: _marker_for(det, origin),
+            fcol: _fluor_for(det),
+        }
         for det in detectors
     ]
     edited = st.data_editor(
         pd.DataFrame(rows),
         hide_index=True, use_container_width=True,
-        disabled=[T("col_detector")],
+        disabled=[dcol, fcol],  # only the marker column is editable
         column_config={
-            T("col_marker"): st.column_config.TextColumn(T("col_marker"), required=False),
+            mcol: st.column_config.TextColumn(mcol, required=False),
+            fcol: st.column_config.TextColumn(
+                fcol, help="Auto-detected from the FCS label; not editable.",
+            ),
         },
         key=f"marker_editor_{scope}_{origin}",
     )
     if st.button(T("apply_markers"), key=f"apply_markers_{scope}_{origin}"):
-        dcol, mcol = T("col_detector"), T("col_marker")
         if scope == "folder":
             target = st.session_state["marker_names_by_origin"].setdefault(origin, {})
         else:
             target = st.session_state["marker_names"]
         for _, r in edited.iterrows():
-            det = str(r[dcol])
-            marker = str(r[mcol] or "").strip()
-            target[det] = marker
+            target[str(r[dcol])] = str(r[mcol] or "").strip()
         st.success(T("applied"))
         st.rerun()
 
 
 def _two_step_channel_picker(sample: Sample, key: str, label: str = "Channel") -> str:
-    """Two-step channel picker: choose detector (shows marker), then A/H/W.
+    """Two-step channel picker: choose detector, then A/H/W appears as buttons.
 
-    Returns the raw channel name (e.g. 'BL1-A').
+    The detector dropdown shows 'marker (fluor)'. Choosing it reveals an A/H/W
+    segmented-button control (one click to pick). Returns the raw channel name
+    (e.g. 'VL1-A').
     """
     by_det = group_by_detector(sample.channel_names)
     detectors = list(by_det.keys())
 
-    def _det_label(det: str) -> str:
-        marker = _marker_for(det, sample.origin, sample)
-        return f"{marker} ({det})" if marker else det
-
-    c1, c2 = st.columns([3, 1])
-    with c1:
-        det = st.selectbox(label, detectors, format_func=_det_label, key=f"{key}_det")
+    det = st.selectbox(
+        label, detectors,
+        format_func=lambda d: _detector_label(d, sample.origin),
+        key=f"{key}_det",
+    )
     params = by_det.get(det, [""])
-    with c2:
-        if len(params) == 1:
-            param = params[0]
-            st.caption(param or "—")
-        else:
-            param = st.selectbox("A/H/W", params, key=f"{key}_param")
+    if len(params) <= 1 or params == [""]:
+        param = params[0] if params else ""
+    else:
+        # Segmented buttons expand right under the detector: one click for A/H/W.
+        seg = getattr(st, "segmented_control", None)
+        if seg is not None:
+            param = seg(
+                "A / H / W", params, default=params[0], key=f"{key}_param",
+            ) or params[0]
+        else:  # fallback for older Streamlit
+            param = st.radio(
+                "A / H / W", params, horizontal=True, key=f"{key}_param",
+            )
     return f"{det}-{param}" if param else det
 
 
