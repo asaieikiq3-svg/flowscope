@@ -12,10 +12,8 @@ venv/
 *.fcs
 *.atx
 
+# Saved sessions (local, machine-specific)
+sessions/
+
 # OS
 .DS_Store
-
-.venv/
-setup.ps1
-setup2.ps1
-setup3.ps1
