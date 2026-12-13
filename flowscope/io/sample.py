@@ -55,6 +55,7 @@ class Sample:
     subgroup: Optional[str] = None        # optional finer label within a group
     sample_id: Optional[str] = None       # stable unique key (set by loader/store)
     source_folder: Optional[str] = None   # folder/container name of origin
+    origin: Optional[str] = None          # where it was loaded from: folder name or .atx filename
 
     def display_label(self, group: Optional[str] = None, show_folder: bool = False) -> str:
         """Human-readable label: ``"name [group]"`` with optional folder.
@@ -123,6 +124,7 @@ class Sample:
             subgroup=self.subgroup,
             sample_id=self.sample_id,
             source_folder=self.source_folder,
+            origin=self.origin,
         )
 
     def subset(self, mask: np.ndarray) -> "Sample":

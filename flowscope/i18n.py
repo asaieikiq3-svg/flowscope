@@ -84,7 +84,11 @@ STRINGS: dict[str, dict[str, str]] = {
     "col_events": {"EN": "Events", "JA": "イベント数"},
     "col_group": {"EN": "Group", "JA": "グループ"},
     "col_subgroup": {"EN": "Subgroup", "JA": "サブグループ"},
+    "col_origin": {"EN": "Origin", "JA": "読み込み元"},
     "channel_details": {"EN": "Channel / parameter details", "JA": "チャンネル／パラメータ詳細"},
+    "group_by_origin": {"EN": "Group samples by source", "JA": "読み込み元ごとに分けて表示"},
+    "origin_section": {"EN": "📁 {origin} ({n})", "JA": "📁 {origin}（{n}件）"},
+    "no_match": {"EN": "No samples match the filter.", "JA": "検索条件に一致するサンプルがありません。"},
 }
 
 

@@ -131,14 +131,18 @@ def _make_sample_id(sample: Sample, folder: Optional[str]) -> str:
     re-processing the uploader — resolves to the same id and does NOT create a
     duplicate. This fixes samples multiplying on every regroup.
     """
-    origin = sample.source_path or ""
+    src = sample.source_path or ""
     bucket = sample.group or folder or sample.source_folder or ""
-    return f"{origin}::{bucket}::{sample.name}"
+    return f"{src}::{sample.origin or ''}::{bucket}::{sample.name}"
 
 
-def _store_sample(sample: Sample, folder: Optional[str] = None) -> str:
+def _store_sample(
+    sample: Sample, folder: Optional[str] = None, origin: Optional[str] = None
+) -> str:
     """Register a sample under a deterministic id; idempotent across reruns.
 
+    ``origin`` records where the sample was loaded from (a folder name for FCS,
+    or the .atx filename) so the Load tab can group samples by their source.
     Group priority: a group already set by the loader (e.g. the Attune group
     read from an .atx's experiment.xml) wins; otherwise the folder name; else
     'ungrouped'. If the id already exists, we keep the existing entry (and its
@@ -147,6 +151,10 @@ def _store_sample(sample: Sample, folder: Optional[str] = None) -> str:
     loader_group = sample.group  # set by the ATX loader when known
     if sample.source_folder is None:
         sample.source_folder = folder if folder is not None else _folder_of(sample.source_path)
+    if origin is not None:
+        sample.origin = origin
+    if sample.origin is None:
+        sample.origin = sample.source_folder or "uploaded"
     sid = _make_sample_id(sample, folder)
 
     if sid in st.session_state["samples"]:
@@ -190,15 +198,14 @@ def _load_path(path: str) -> list[str]:
             mtime, size = _fingerprint(p)
             if p.lower().endswith(".atx"):
                 # ATX samples carry their Attune group (from experiment.xml) in
-                # sample.group; _store_sample prefers that. Fall back to the
-                # .atx filename only if a sample has no group.
-                atx_fallback = os.path.splitext(os.path.basename(p))[0]
+                # sample.group; _store_sample prefers that. origin = .atx name.
+                atx_name = os.path.splitext(os.path.basename(p))[0]
                 for s in _cached_load_atx(p, mtime, size):
                     copy = s.with_data(s.data)
-                    loaded.append(_store_sample(copy, folder=atx_fallback))
+                    loaded.append(_store_sample(copy, folder=atx_name, origin=atx_name))
             else:
                 s = _cached_load_fcs(p, mtime, size)
-                loaded.append(_store_sample(s.with_data(s.data), folder=fld))
+                loaded.append(_store_sample(s.with_data(s.data), folder=fld, origin=fld))
         except AtxFormatError as e:
             st.error(str(e))
         except Exception as e:  # noqa: BLE001
@@ -310,6 +317,62 @@ def _pergroup_subgroup_editor(group: str) -> None:
         st.rerun()
 
 
+def _render_sample_table(
+    items: list,
+    groups: dict,
+    subgroups: dict,
+    samples: dict,
+    group_options: list,
+    sub_options: list,
+    key: str,
+) -> None:
+    """Render one editable Group/Subgroup table for a set of (sid, Sample)."""
+    rows = [
+        {
+            "_id": sid,
+            T("col_sample"): s.name,
+            T("col_origin"): s.origin or "",
+            T("col_folder"): s.source_folder or "",
+            T("col_events"): s.n_events,
+            T("col_group"): groups.get(sid, "ungrouped"),
+            T("col_subgroup"): subgroups.get(sid, ""),
+        }
+        for sid, s in items
+    ]
+    edited = st.data_editor(
+        pd.DataFrame(rows),
+        hide_index=True,
+        use_container_width=True,
+        disabled=[
+            "_id", T("col_sample"), T("col_origin"), T("col_folder"), T("col_events"),
+        ],
+        column_config={
+            "_id": None,
+            T("col_origin"): st.column_config.TextColumn(
+                T("col_origin"),
+                help="Source the sample was loaded from (folder or .atx file).",
+            ),
+            T("col_group"): st.column_config.SelectboxColumn(
+                T("col_group"), options=group_options, required=True,
+            ),
+            T("col_subgroup"): st.column_config.SelectboxColumn(
+                T("col_subgroup"), options=sub_options, required=False,
+            ),
+        },
+        key=key,
+    )
+    gcol, scol = T("col_group"), T("col_subgroup")
+    for _, r in edited.iterrows():
+        sid = r["_id"]
+        new_group = str(r[gcol]).strip() or "ungrouped"
+        new_sub = str(r[scol] or "").strip()
+        groups[sid] = new_group
+        subgroups[sid] = new_sub
+        if sid in samples:
+            samples[sid].group = new_group
+            samples[sid].subgroup = new_sub or None
+
+
 def _tab_load() -> None:
     st.subheader(T("load_title"))
     st.caption(
@@ -350,12 +413,14 @@ def _tab_load() -> None:
                     tmp = os.path.join(".", uf.name)
                     with open(tmp, "wb") as fh:
                         fh.write(raw)
-                    atx_fallback = os.path.splitext(uf.name)[0]
+                    atx_name = os.path.splitext(uf.name)[0]
                     for s in load_atx(tmp):
-                        _store_sample(s, folder=atx_fallback)
+                        _store_sample(s, folder=atx_name, origin=atx_name)
                 else:
                     nm = os.path.splitext(uf.name)[0]
-                    _store_sample(load_fcs_bytes(raw, name=nm), folder="uploaded")
+                    _store_sample(
+                        load_fcs_bytes(raw, name=nm), folder="uploaded", origin="uploaded"
+                    )
                 processed.add(sig)
             except Exception as e:  # noqa: BLE001
                 st.error(f"{uf.name}: {e}")
@@ -427,12 +492,16 @@ def _tab_load() -> None:
     st.markdown(f"#### {T('samples_header')}")
 
     # --- search + display options ---------------------------------------
-    opt1, opt2 = st.columns([3, 2])
+    opt1, opt2, opt3 = st.columns([3, 2, 2])
     with opt1:
         query = st.text_input(T("search_label"), key="load_search").strip().lower()
     with opt2:
         st.session_state["show_folder"] = st.checkbox(
             T("show_folder"), value=st.session_state["show_folder"],
+        )
+    with opt3:
+        by_origin = st.checkbox(
+            T("group_by_origin"), value=True, key="group_by_origin",
         )
     show_folder = st.session_state["show_folder"]
 
@@ -445,6 +514,7 @@ def _tab_load() -> None:
             str(groups.get(sid, "")).lower(),
             str(subgroups.get(sid, "")).lower(),
             str(s.source_folder or "").lower(),
+            str(s.origin or "").lower(),
         ])
         return query in hay
 
@@ -482,44 +552,26 @@ def _tab_load() -> None:
             st.success(T("bulk_sub_done", n=len(visible)))
             st.rerun()
 
-    # --- editable table with dropdown Group/Subgroup columns ------------
-    rows = [
-        {
-            "_id": sid,
-            T("col_sample"): s.name,
-            T("col_folder"): s.source_folder or "",
-            T("col_events"): s.n_events,
-            T("col_group"): groups.get(sid, "ungrouped"),
-            T("col_subgroup"): subgroups.get(sid, ""),
-        }
-        for sid, s in visible
-    ]
-    edited = st.data_editor(
-        pd.DataFrame(rows),
-        hide_index=True,
-        use_container_width=True,
-        disabled=["_id", T("col_sample"), T("col_folder"), T("col_events")],
-        column_config={
-            "_id": None,  # hidden internal id
-            T("col_group"): st.column_config.SelectboxColumn(
-                T("col_group"), options=group_options, required=True,
-            ),
-            T("col_subgroup"): st.column_config.SelectboxColumn(
-                T("col_subgroup"), options=sub_options, required=False,
-            ),
-        },
-        key="sample_table",
-    )
-    gcol, scol = T("col_group"), T("col_subgroup")
-    for _, r in edited.iterrows():
-        sid = r["_id"]
-        new_group = str(r[gcol]).strip() or "ungrouped"
-        new_sub = str(r[scol] or "").strip()
-        groups[sid] = new_group
-        subgroups[sid] = new_sub
-        if sid in samples:
-            samples[sid].group = new_group
-            samples[sid].subgroup = new_sub or None
+    # --- editable table(s): one flat table, or one per origin -----------
+    if not visible:
+        st.info(T("no_match"))
+    elif by_origin:
+        # Section the samples by their load origin (folder name / .atx name).
+        by: dict[str, list[tuple[str, Sample]]] = {}
+        for sid, s in visible:
+            by.setdefault(s.origin or "—", []).append((sid, s))
+        for origin in sorted(by):
+            items = by[origin]
+            with st.expander(T("origin_section", origin=origin, n=len(items)), expanded=True):
+                _render_sample_table(
+                    items, groups, subgroups, samples, group_options, sub_options,
+                    key=f"sample_table_{origin}",
+                )
+    else:
+        _render_sample_table(
+            visible, groups, subgroups, samples, group_options, sub_options,
+            key="sample_table",
+        )
 
     with st.expander(T("channel_details")):
         sid_sel = st.selectbox(
