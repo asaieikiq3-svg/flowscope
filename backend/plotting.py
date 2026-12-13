@@ -26,26 +26,8 @@ def _transformed(sample: Sample, channel: str, transform: str) -> np.ndarray:
     return apply_transform(sample.values(channel), transform, **params)
 
 
-def parent_mask(sample: Sample, parent_gates: list) -> np.ndarray:
-    """Boolean mask of events inside ALL parent gates (gating-tree ancestors).
-
-    Each parent gate is a dict: {x, y, transform, vertices:[[x,y],...]}. Gates
-    are evaluated in the transformed display space of their own x/y channels and
-    AND-ed together, so the result is the events common to every ancestor.
-    """
-    from flowscope.analysis.gating import PolygonGate
-
-    n = sample.n_events
-    mask = np.ones(n, dtype=bool)
-    for g in parent_gates or []:
-        gx = _transformed(sample, g["x"], g.get("transform", "logicle"))
-        gy = _transformed(sample, g["y"], g.get("transform", "logicle"))
-        verts = [(float(a), float(b)) for a, b in g["vertices"]]
-        if len(verts) < 3:
-            continue
-        poly = PolygonGate(x_channel=g["x"], y_channel=g["y"], name="parent", vertices=verts)
-        mask &= poly.contains(gx, gy)
-    return mask
+#  Parent-gate masking moved to backend.gates.parent_mask (generic over all
+#  gate shapes). plotting.py now only produces density/histogram grids.
 
 
 def density(
