@@ -3,6 +3,7 @@ from flowscope.channels import (
     group_by_detector,
     join_channel,
     param_of,
+    parse_label,
     split_channel,
 )
 
@@ -43,3 +44,22 @@ def test_join_roundtrip():
         det, param = split_channel(nm)
         assert join_channel(det, param) == nm
     assert join_channel("Time", "") == "Time"
+
+
+def test_parse_label_marker_fluor():
+    assert parse_label("B220-BV421-A") == ("B220", "BV421")
+    assert parse_label("CD45-BV510-H") == ("CD45", "BV510")
+    assert parse_label("IgM-FITC-A") == ("IgM", "FITC")
+    assert parse_label("7AAD-PerCP-A") == ("7AAD", "PerCP")
+
+
+def test_parse_label_fluor_with_hyphen():
+    # R-PE is a fluorophore whose name itself contains a hyphen.
+    assert parse_label("CXCR5-R-PE-A") == ("CXCR5", "R-PE")
+
+
+def test_parse_label_scatter_and_time():
+    assert parse_label("FSC-A") == ("FSC", "")
+    assert parse_label("SSC-H") == ("SSC", "")
+    assert parse_label("Time") == ("Time", "")
+    assert parse_label("YL4-A") == ("YL4", "")
