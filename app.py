@@ -41,6 +41,7 @@ from flowscope.analysis import (
     median_fluorescence,
 )
 from flowscope.analysis.compensation import auto_compensate, spillover_from_metadata
+from flowscope.channels import group_by_detector, split_channel
 from flowscope.i18n import tr
 from flowscope.io import Sample, load_atx, load_fcs, load_fcs_bytes
 from flowscope.io.atx_loader import AtxFormatError
@@ -110,6 +111,10 @@ def _init_state() -> None:
     st.session_state.setdefault("group_scope", "common")
     st.session_state.setdefault("group_defs_by_origin", {})   # origin -> [group names]
     st.session_state.setdefault("subgroup_opts_by_origin", {})  # origin -> [subgroup names]
+    # Marker (molecule) names per detector. Global applies everywhere; the
+    # per-origin map overrides it for samples from that folder/.atx.
+    st.session_state.setdefault("marker_names", {})            # detector -> marker
+    st.session_state.setdefault("marker_names_by_origin", {})  # origin -> {detector -> marker}
 
 
 def T(key: str, **fmt) -> str:
@@ -702,6 +707,16 @@ def _tab_load() -> None:
         if spillover_from_metadata(s) is not None:
             st.caption("A spillover/compensation matrix is embedded in this sample.")
 
+        # --- marker (molecule) name editor ------------------------------
+        st.markdown(f"**{T('marker_header')}**")
+        st.caption(T("marker_help"))
+        scope = st.radio(
+            T("marker_scope"), ["all", "folder"],
+            format_func=lambda v: T("marker_scope_all") if v == "all" else T("marker_scope_folder"),
+            horizontal=True, key="marker_scope_radio",
+        )
+        _marker_editor(s, scope)
+
 
 # --------------------------------------------------------------------------
 # Transform helpers
@@ -748,6 +763,110 @@ def _pick_one_sample(key: str, label: str = "Sample") -> Optional[str]:
     if not ids:
         return None
     return st.selectbox(label, ids, format_func=_label_for, key=key)
+
+
+# --------------------------------------------------------------------------
+# Marker (molecule) names and channel display
+# --------------------------------------------------------------------------
+
+def _default_marker(sample: Sample, detector: str) -> str:
+    """Infer a marker name from the FCS $PnS label of a detector's channel.
+
+    The label (e.g. 'CD45 FITC') minus the detector token is a reasonable
+    default; if nothing is known, return '' (no marker).
+    """
+    for c in sample.channels:
+        det, _ = split_channel(c.name)
+        if det == detector and c.label:
+            lbl = c.label.strip()
+            # Drop a trailing detector token if the vendor embedded it.
+            return lbl
+    return ""
+
+
+def _marker_for(detector: str, origin: Optional[str], sample: Optional[Sample] = None) -> str:
+    """Resolve the marker name for a detector.
+
+    Priority: per-folder override -> global override -> inferred from the FCS
+    label -> ''. ``origin`` selects the per-folder map; ``sample`` enables the
+    label-based default.
+    """
+    per = st.session_state["marker_names_by_origin"].get(origin or "", {})
+    if detector in per and per[detector] != "":
+        return per[detector]
+    glob = st.session_state["marker_names"]
+    if detector in glob and glob[detector] != "":
+        return glob[detector]
+    return _default_marker(sample, detector) if sample is not None else ""
+
+
+def _channel_display(sample: Sample, raw_name: str) -> str:
+    """Build the 'marker detector-param' label for a channel (requirement d)."""
+    det, _param = split_channel(raw_name)
+    marker = _marker_for(det, sample.origin, sample)
+    return f"{marker} {raw_name}".strip() if marker else raw_name
+
+
+def _marker_editor(sample: Sample, scope: str) -> None:
+    """Edit detector -> marker names for a sample's detectors.
+
+    ``scope`` is 'all' (write to the global map) or 'folder' (write to this
+    sample's origin map). Committed on an Apply button.
+    """
+    by_det = group_by_detector(sample.channel_names)
+    detectors = list(by_det.keys())
+    origin = sample.origin or ""
+
+    rows = [
+        {T("col_detector"): det, T("col_marker"): _marker_for(det, origin, sample)}
+        for det in detectors
+    ]
+    edited = st.data_editor(
+        pd.DataFrame(rows),
+        hide_index=True, use_container_width=True,
+        disabled=[T("col_detector")],
+        column_config={
+            T("col_marker"): st.column_config.TextColumn(T("col_marker"), required=False),
+        },
+        key=f"marker_editor_{scope}_{origin}",
+    )
+    if st.button(T("apply_markers"), key=f"apply_markers_{scope}_{origin}"):
+        dcol, mcol = T("col_detector"), T("col_marker")
+        if scope == "folder":
+            target = st.session_state["marker_names_by_origin"].setdefault(origin, {})
+        else:
+            target = st.session_state["marker_names"]
+        for _, r in edited.iterrows():
+            det = str(r[dcol])
+            marker = str(r[mcol] or "").strip()
+            target[det] = marker
+        st.success(T("applied"))
+        st.rerun()
+
+
+def _two_step_channel_picker(sample: Sample, key: str, label: str = "Channel") -> str:
+    """Two-step channel picker: choose detector (shows marker), then A/H/W.
+
+    Returns the raw channel name (e.g. 'BL1-A').
+    """
+    by_det = group_by_detector(sample.channel_names)
+    detectors = list(by_det.keys())
+
+    def _det_label(det: str) -> str:
+        marker = _marker_for(det, sample.origin, sample)
+        return f"{marker} ({det})" if marker else det
+
+    c1, c2 = st.columns([3, 1])
+    with c1:
+        det = st.selectbox(label, detectors, format_func=_det_label, key=f"{key}_det")
+    params = by_det.get(det, [""])
+    with c2:
+        if len(params) == 1:
+            param = params[0]
+            st.caption(param or "—")
+        else:
+            param = st.selectbox("A/H/W", params, key=f"{key}_param")
+    return f"{det}-{param}" if param else det
 
 
 # --------------------------------------------------------------------------
@@ -820,16 +939,13 @@ def _tab_plots() -> None:
     left, right = st.columns([1, 2])
     with left:
         plot_kind = st.radio("Plot type", ["Histogram (1-D)", "Dot plot", "Density"], key="pk")
-        names = sample.display_names
-        xch = st.selectbox("X channel", names, key="xch")
-        xraw = sample.channel_names[names.index(xch)]
-        # Always define a Y channel so gating (which needs two channels) has a
-        # bound reference even while a 1-D histogram is shown.
-        ych = xch
-        yraw = xraw
+        # Two-step channel picker: choose detector (shows marker), then A/H/W.
+        xraw = _two_step_channel_picker(sample, "plot_x", "X channel")
+        yraw = xraw  # default so gating has a bound Y even in 1-D histogram
         if plot_kind != "Histogram (1-D)":
-            ych = st.selectbox("Y channel", names, index=min(1, len(names) - 1), key="ych")
-            yraw = sample.channel_names[names.index(ych)]
+            yraw = _two_step_channel_picker(sample, "plot_y", "Y channel")
+        xch = _channel_display(sample, xraw)
+        ych = _channel_display(sample, yraw)
         tname, tparams = _transform_controls("plot")
         bins = st.slider("Bins", 32, 512, 256, key="bins")
 
@@ -899,8 +1015,9 @@ def _tab_overlay() -> None:
         st.info("Load data first.")
         return
 
-    all_names = samples[next(iter(samples))].display_names
-    channel = st.selectbox("Channel", all_names, key="ov_channel")
+    ref = samples[next(iter(samples))]
+    channel = _two_step_channel_picker(ref, "ov_channel", "Channel")
+    xlabel = _channel_display(ref, channel)
 
     mode = st.radio("Overlay by", ["Sample", "Group"], horizontal=True, key="ov_mode")
     normalize = st.selectbox(
@@ -919,19 +1036,21 @@ def _tab_overlay() -> None:
         )
         for sid in chosen:
             s = samples[sid]
-            raw = s.channel_names[s.display_names.index(channel)]
-            series.append((_label_for(sid), apply_transform(s.values(raw), tname, **tparams)))
+            if channel not in s.channel_names:
+                continue
+            series.append((_label_for(sid), apply_transform(s.values(channel), tname, **tparams)))
     else:
         bygroup: dict[str, list[np.ndarray]] = {}
         for sid, s in samples.items():
+            if channel not in s.channel_names:
+                continue
             g = st.session_state["groups"].get(sid, "ungrouped")
-            raw = s.channel_names[s.display_names.index(channel)]
-            bygroup.setdefault(g, []).append(apply_transform(s.values(raw), tname, **tparams))
+            bygroup.setdefault(g, []).append(apply_transform(s.values(channel), tname, **tparams))
         for g, arrs in bygroup.items():
             series.append((g, np.concatenate(arrs)))
 
     if series:
-        fig = overlay_histogram(series, bins=bins, xlabel=channel, normalize=normalize)
+        fig = overlay_histogram(series, bins=bins, xlabel=xlabel, normalize=normalize)
         st.pyplot(fig, use_container_width=True)
         st.session_state["last_fig"] = fig
 
@@ -961,7 +1080,8 @@ def _tab_stats() -> None:
         return
 
     example = samples[next(iter(samples))]
-    channel = st.selectbox("Channel", example.display_names, key="st_channel")
+    channel = _two_step_channel_picker(example, "st_channel", "Channel")
+    channel_label = _channel_display(example, channel)
     metric = st.selectbox(
         "Metric", ["Median (MFI)", "Geo-mean MFI", "Mean", "Event count"], key="st_metric"
     )
@@ -979,8 +1099,9 @@ def _tab_stats() -> None:
     per_sample_rows = []
     for sid, s in samples.items():
         g = st.session_state["groups"].get(sid, "ungrouped")
-        raw = s.channel_names[s.display_names.index(channel)]
-        val = _metric_value(s, raw, metric)
+        if channel not in s.channel_names:
+            continue
+        val = _metric_value(s, channel, metric)
         grouped.setdefault(g, []).append(val)
         per_sample_rows.append({"Sample": s.name, "Group": g, metric: val})
 
@@ -1026,7 +1147,7 @@ def _tab_stats() -> None:
         (a, b) = list(data.keys())
         annotate = {(a, b): result.p_value}
 
-    fig = group_scatter(data, ylabel=f"{metric} — {channel}", annotate_p=annotate)
+    fig = group_scatter(data, ylabel=f"{metric} — {channel_label}", annotate_p=annotate)
     st.pyplot(fig, use_container_width=True)
     st.session_state["last_fig"] = fig
 
