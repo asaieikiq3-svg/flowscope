@@ -51,6 +51,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "JA": "特定のグループに、共通とは別の固有サブグループ名を追加できます。",
     },
     "pick_group": {"EN": "Group", "JA": "グループ"},
+    "apply_groups": {"EN": "Apply group changes", "JA": "グループの変更を適用"},
+    "apply_subs": {"EN": "Apply subgroup changes", "JA": "サブグループの変更を適用"},
+    "applied": {"EN": "Applied.", "JA": "適用しました。"},
+    "edit_then_apply": {
+        "EN": "Edit the names, then press Apply — changes are not applied until you do.",
+        "JA": "名前を編集してから「適用」を押してください。押すまで反映されません。",
+    },
     "add_row_hint": {
         "EN": "Edit a cell to rename; clear a cell and press Enter to add a new blank row.",
         "JA": "セルを編集すると名前変更。新しい行に入力すると追加されます。",

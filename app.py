@@ -224,48 +224,53 @@ def _rename_group_everywhere(old: str, new: str) -> None:
                 samples[sid].group = new
 
 
+def _clean_names(series) -> list[str]:
+    """Ordered, de-duplicated, non-empty names from an editor column."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for x in series.tolist():
+        if pd.notna(x):
+            v = str(x).strip()
+            if v and v not in seen:
+                seen.add(v)
+                out.append(v)
+    return out
+
+
 def _group_editor(samples: dict, groups: dict) -> None:
-    """Editable list of group names. Editing a row renames that group in place
-    (propagating to every sample); adding a row creates a new group; clearing a
-    row removes it (its samples fall back to 'ungrouped')."""
+    """Editable list of group names. Edits are only committed when the Apply
+    button is pressed — editing cells no longer triggers heavy reprocessing.
+
+    On Apply: renames propagate to every sample (position-based), and groups
+    deleted from the table send their samples back to 'ungrouped'."""
     defs = st.session_state["group_defs"]
-    # Force object (string) dtype; an empty list would otherwise become float64,
-    # which st.data_editor refuses to edit as a TextColumn.
     df = pd.DataFrame({"Group": pd.Series(defs, dtype="object")})
     edited = st.data_editor(
         df, num_rows="dynamic", hide_index=True, use_container_width=True,
         key="group_defs_editor",
         column_config={"Group": st.column_config.TextColumn(T("col_group"), required=False)},
     )
-    new_names = [
-        str(x).strip() for x in edited["Group"].tolist()
-        if pd.notna(x) and str(x).strip()
-    ]
-
-    # Position-based rename: compare against previous names row by row.
-    for i, old in enumerate(defs):
-        if i < len(new_names) and new_names[i] != old:
-            _rename_group_everywhere(old, new_names[i])
-    # Removed groups: present before, gone now -> move samples to ungrouped.
-    removed = [g for g in defs if g not in new_names]
-    for g in removed:
-        st.session_state["subgroup_by_group"].pop(g, None)
-        for sid in list(groups):
-            if groups[sid] == g:
-                groups[sid] = "ungrouped"
-                if sid in samples:
-                    samples[sid].group = "ungrouped"
-    # Commit the new ordered, de-duplicated list.
-    seen: set[str] = set()
-    st.session_state["group_defs"] = [
-        g for g in new_names if not (g in seen or seen.add(g))
-    ]
-    if st.session_state["group_defs"] != defs:
+    if st.button(T("apply_groups"), key="apply_group_defs"):
+        new_names = _clean_names(edited["Group"])
+        # Position-based rename against the previous list.
+        for i, old in enumerate(defs):
+            if i < len(new_names) and new_names[i] != old:
+                _rename_group_everywhere(old, new_names[i])
+        # Groups removed from the table -> their samples become ungrouped.
+        for g in [g for g in defs if g not in new_names]:
+            st.session_state["subgroup_by_group"].pop(g, None)
+            for sid in list(groups):
+                if groups[sid] == g:
+                    groups[sid] = "ungrouped"
+                    if sid in samples:
+                        samples[sid].group = "ungrouped"
+        st.session_state["group_defs"] = new_names
+        st.success(T("applied"))
         st.rerun()
 
 
 def _shared_subgroup_editor(subgroups: dict, samples: dict) -> None:
-    """Editable list of shared subgroup names; editing renames in place."""
+    """Editable shared subgroup names; committed only on Apply."""
     opts = st.session_state["subgroup_opts"]
     df = pd.DataFrame({"Subgroup": pd.Series(opts, dtype="object")})
     edited = st.data_editor(
@@ -273,28 +278,23 @@ def _shared_subgroup_editor(subgroups: dict, samples: dict) -> None:
         key="subgroup_opts_editor",
         column_config={"Subgroup": st.column_config.TextColumn(T("col_subgroup"), required=False)},
     )
-    new_names = [
-        str(x).strip() for x in edited["Subgroup"].tolist()
-        if pd.notna(x) and str(x).strip()
-    ]
-    for i, old in enumerate(opts):
-        if i < len(new_names) and new_names[i] != old:
-            # Rename this subgroup wherever it's assigned.
-            for sid in list(subgroups):
-                if subgroups[sid] == old:
-                    subgroups[sid] = new_names[i]
-                    if sid in samples:
-                        samples[sid].subgroup = new_names[i] or None
-    seen: set[str] = set()
-    st.session_state["subgroup_opts"] = [
-        s for s in new_names if not (s in seen or seen.add(s))
-    ]
-    if st.session_state["subgroup_opts"] != opts:
+    if st.button(T("apply_subs"), key="apply_shared_subs"):
+        new_names = _clean_names(edited["Subgroup"])
+        # Position-based rename wherever a subgroup is assigned.
+        for i, old in enumerate(opts):
+            if i < len(new_names) and new_names[i] != old:
+                for sid in list(subgroups):
+                    if subgroups[sid] == old:
+                        subgroups[sid] = new_names[i]
+                        if sid in samples:
+                            samples[sid].subgroup = new_names[i] or None
+        st.session_state["subgroup_opts"] = new_names
+        st.success(T("applied"))
         st.rerun()
 
 
 def _pergroup_subgroup_editor(group: str) -> None:
-    """Editable list of subgroups specific to one group."""
+    """Editable subgroups specific to one group; committed only on Apply."""
     sgbg = st.session_state["subgroup_by_group"]
     cur = sgbg.get(group, [])
     df = pd.DataFrame({"Subgroup": pd.Series(cur, dtype="object")})
@@ -304,12 +304,10 @@ def _pergroup_subgroup_editor(group: str) -> None:
         column_config={"Subgroup": st.column_config.TextColumn(
             T("col_subgroup"), required=False)},
     )
-    new_names = [
-        str(x).strip() for x in edited["Subgroup"].tolist()
-        if pd.notna(x) and str(x).strip()
-    ]
-    seen: set[str] = set()
-    sgbg[group] = [s for s in new_names if not (s in seen or seen.add(s))]
+    if st.button(T("apply_subs"), key=f"apply_pergroup_{group}"):
+        sgbg[group] = _clean_names(edited["Subgroup"])
+        st.success(T("applied"))
+        st.rerun()
 
 
 def _tab_load() -> None:
@@ -379,6 +377,7 @@ def _tab_load() -> None:
     # ====================================================================
     with st.expander(T("group_setup"), expanded=False):
         st.caption(T("group_setup_help"))
+        st.info(T("edit_then_apply"))
 
         cset1, cset2 = st.columns(2)
 
