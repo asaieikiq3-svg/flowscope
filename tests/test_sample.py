@@ -42,8 +42,10 @@ def test_with_data_preserves_id_and_folder():
     s.sample_id = "path::SampleA"
     s.source_folder = "plate_0h"
     s.group = "0h"
+    s.origin = "experiment1.atx"
     d = s.with_data(np.ones((2, 1)))
     assert d.sample_id == "path::SampleA"
     assert d.source_folder == "plate_0h"
     assert d.group == "0h"
+    assert d.origin == "experiment1.atx"
     assert d.n_events == 2
