@@ -23,6 +23,9 @@ from pydantic import BaseModel
 
 from flowscope.channels import group_by_detector
 from flowscope.analysis.compensation import auto_compensate
+from flowscope.analysis.gating import PolygonGate
+from flowscope.analysis.statistics import geometric_mfi, median_fluorescence
+from flowscope.analysis.transforms import apply_transform
 from .plotting import TRANSFORM_DEFAULTS, density, histogram1d
 from .store import STORE
 
@@ -88,6 +91,29 @@ class PlotRequest(BaseModel):
 
 class TransformInfo(BaseModel):
     transforms: list[str]
+
+
+class GateStatsRequest(BaseModel):
+    sample_id: str
+    x: str                              # raw channel (same as the plot's X)
+    y: str                              # raw channel (same as the plot's Y)
+    transform: str = "logicle"
+    compensate: bool = True
+    vertices: list[list[float]]         # polygon vertices in DISPLAY (transformed) coords
+
+
+class ChannelStat(BaseModel):
+    channel: str
+    label: str
+    median: float
+    geo_mean: float
+
+
+class GateStatsResponse(BaseModel):
+    n_in: int
+    n_parent: int
+    percent: float
+    channel_stats: list[ChannelStat]
 
 
 # --------------------------------------------------------------------------
@@ -189,3 +215,47 @@ def plot(req: PlotRequest) -> dict:
     data["y_label"] = STORE.channel_label(req.y)
     data["kind"] = "density"
     return data
+
+
+@app.post("/api/gate/stats", response_model=GateStatsResponse)
+def gate_stats(req: GateStatsRequest) -> GateStatsResponse:
+    s = STORE.samples.get(req.sample_id)
+    if s is None:
+        raise HTTPException(status_code=404, detail="sample not found")
+    if req.compensate:
+        s = auto_compensate(s)
+    for ch in (req.x, req.y):
+        if ch not in s.channel_names:
+            raise HTTPException(status_code=400, detail=f"unknown channel {ch!r}")
+    if len(req.vertices) < 3:
+        raise HTTPException(status_code=400, detail="polygon needs >= 3 vertices")
+
+    params = TRANSFORM_DEFAULTS.get(req.transform, {})
+    tx = apply_transform(s.values(req.x), req.transform, **params)
+    ty = apply_transform(s.values(req.y), req.transform, **params)
+
+    gate = PolygonGate(
+        x_channel=req.x, y_channel=req.y, name="polygon",
+        vertices=[(float(a), float(b)) for a, b in req.vertices],
+    )
+    mask = gate.contains(tx, ty)
+    n_in = int(mask.sum())
+    n_parent = int(s.n_events)
+    percent = (100.0 * n_in / n_parent) if n_parent else 0.0
+
+    # MFI on the RAW values of the gated events, for each plotted channel.
+    channel_stats: list[ChannelStat] = []
+    if n_in > 0:
+        for ch in (req.x, req.y):
+            vals = s.values(ch)[mask]
+            channel_stats.append(
+                ChannelStat(
+                    channel=ch,
+                    label=STORE.channel_label(ch),
+                    median=median_fluorescence(vals),
+                    geo_mean=geometric_mfi(vals),
+                )
+            )
+    return GateStatsResponse(
+        n_in=n_in, n_parent=n_parent, percent=percent, channel_stats=channel_stats,
+    )

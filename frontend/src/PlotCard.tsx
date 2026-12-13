@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, type PlotData, type SampleMeta } from "./api";
+import { api, type DensityData, type GateStats, type PlotData, type SampleMeta } from "./api";
 import { ChannelPicker } from "./ChannelPicker";
 import { PlotCanvas } from "./PlotCanvas";
+import { DensityGatePlot, type Pt } from "./DensityGatePlot";
 
 export interface PlotSpec {
   pid: number;
@@ -12,7 +13,8 @@ export interface PlotSpec {
   transform: string;
 }
 
-// One plot: its own controls (collapsible), server-computed data, and canvas.
+// One plot: controls, server-computed data, canvas, and (for density) a polygon
+// gating tool with live stats.
 export function PlotCard({
   spec,
   samples,
@@ -30,6 +32,12 @@ export function PlotCard({
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(true);
+
+  // Gating state (density only).
+  const [gating, setGating] = useState(false);
+  const [polygon, setPolygon] = useState<Pt[]>([]);
+  const [closed, setClosed] = useState(false);
+  const [stats, setStats] = useState<GateStats | null>(null);
 
   const { sampleId, kind, x, y, transform } = spec;
 
@@ -49,6 +57,38 @@ export function PlotCard({
     };
   }, [sampleId, kind, x, y, transform]);
 
+  // Reset the gate if the plot's data source changes.
+  useEffect(() => {
+    resetGate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sampleId, x, y, transform]);
+
+  function resetGate() {
+    setPolygon([]);
+    setClosed(false);
+    setStats(null);
+  }
+
+  // Once closed, (re)compute stats whenever the polygon changes — so dragging a
+  // vertex updates the counts live. Debounced slightly to avoid a request per
+  // mouse-move frame.
+  useEffect(() => {
+    if (!closed || polygon.length < 3 || !x || !y) return;
+    const handle = setTimeout(() => {
+      api
+        .gateStats({
+          sample_id: sampleId,
+          x,
+          y,
+          transform,
+          vertices: polygon.map((p) => [p.x, p.y]),
+        })
+        .then(setStats)
+        .catch((e) => setErr((e as Error).message));
+    }, 150);
+    return () => clearTimeout(handle);
+  }, [closed, polygon, sampleId, x, y, transform]);
+
   const sample = samples.find((s) => s.id === sampleId);
 
   return (
@@ -59,6 +99,18 @@ export function PlotCard({
           {kind === "density" ? "Density" : "Histogram"}
           {sample ? ` · ${sample.name}` : ""}
         </span>
+        {kind === "density" && (
+          <button
+            className={gating ? "icon-btn active" : "icon-btn"}
+            title="Polygon gate"
+            onClick={() => {
+              setGating(!gating);
+              resetGate();
+            }}
+          >
+            ✏️
+          </button>
+        )}
         <button className="icon-btn" title="Settings" onClick={() => setOpen(!open)}>
           ⚙
         </button>
@@ -69,10 +121,7 @@ export function PlotCard({
 
       {open && (
         <div className="plot-card-controls">
-          <select
-            value={sampleId}
-            onChange={(e) => onChange({ sampleId: e.target.value })}
-          >
+          <select value={sampleId} onChange={(e) => onChange({ sampleId: e.target.value })}>
             {samples.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name} [{s.group ?? "—"}] {s.origin ? `(${s.origin})` : ""}
@@ -80,30 +129,15 @@ export function PlotCard({
             ))}
           </select>
           <div className="row-wrap">
-            <ChannelPicker
-              sampleId={sampleId}
-              label="X"
-              value={x}
-              onChange={(raw) => onChange({ x: raw })}
-            />
+            <ChannelPicker sampleId={sampleId} label="X" value={x} onChange={(raw) => onChange({ x: raw })} />
             {kind === "density" && (
-              <ChannelPicker
-                sampleId={sampleId}
-                label="Y"
-                value={y}
-                onChange={(raw) => onChange({ y: raw })}
-              />
+              <ChannelPicker sampleId={sampleId} label="Y" value={y} onChange={(raw) => onChange({ y: raw })} />
             )}
             <div className="control">
               <label className="muted">Transform</label>
-              <select
-                value={transform}
-                onChange={(e) => onChange({ transform: e.target.value })}
-              >
+              <select value={transform} onChange={(e) => onChange({ transform: e.target.value })}>
                 {transforms.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
+                  <option key={t} value={t}>{t}</option>
                 ))}
               </select>
             </div>
@@ -114,8 +148,57 @@ export function PlotCard({
       <div className="plot-area">
         {err && <div className="banner error">Error: {err}</div>}
         {busy && <p className="muted">Rendering…</p>}
-        {data && !busy && <PlotCanvas data={data} width={320} height={300} />}
+        {data && !busy && data.kind === "histogram" && (
+          <PlotCanvas data={data} width={320} height={300} />
+        )}
+        {data && !busy && data.kind === "density" && (
+          <>
+            {gating && (
+              <div className="gate-hint muted">
+                {closed
+                  ? "Gate closed. Drag vertices to edit."
+                  : "Click to add vertices; double-click to close the gate."}
+                {" "}
+                <button className="link-btn" onClick={resetGate}>reset</button>
+              </div>
+            )}
+            {gating ? (
+              <DensityGatePlot
+                data={data as DensityData}
+                polygon={polygon}
+                closed={closed}
+                onPolygonChange={setPolygon}
+                onClose={() => setClosed(true)}
+              />
+            ) : (
+              <PlotCanvas data={data} width={320} height={300} />
+            )}
+          </>
+        )}
         {data && <p className="muted">{data.n.toLocaleString()} events</p>}
+
+        {gating && stats && (
+          <div className="gate-stats">
+            <div className="gate-stat-line">
+              <b>{stats.n_in.toLocaleString()}</b> / {stats.n_parent.toLocaleString()} events
+              (<b>{stats.percent.toFixed(2)}%</b> of parent)
+            </div>
+            <table className="gate-stat-table">
+              <thead>
+                <tr><th>Channel</th><th>Median</th><th>Geo-mean</th></tr>
+              </thead>
+              <tbody>
+                {stats.channel_stats.map((c) => (
+                  <tr key={c.channel}>
+                    <td>{c.label}</td>
+                    <td>{c.median.toFixed(1)}</td>
+                    <td>{c.geo_mean.toFixed(1)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
