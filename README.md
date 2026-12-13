@@ -1,19 +1,81 @@
 # FlowScope — フローサイトメトリー解析アプリ
 
 FCS ファイル（および Attune `.atx` エクスポート）を読み込み、可視化・ゲーティング・
-グループ統計・オーバーレイヒストグラムを行い、Nature 投稿規定準拠の論文品質グラフを
+グループ統計・オーバーレイヒストグラムを行い、**Nature 投稿規定準拠**の論文品質グラフを
 出力するローカル Web アプリです。
+
+> **ローカル実行前提**: ファイルのアップロード不要。自分の PC で起動し、PC 上の
+> ファイルを直接読み込みます。
+
+## 主な機能
+
+- **入力**: FCS 3.0 / 3.1 / 3.2、Attune `.atx`（アーカイブ内の FCS を自動展開）
+- **前処理**: スピルオーバー補償、logicle / arcsinh / log / linear 変換
+- **可視化**: 1D ヒストグラム、2D ドットプロット / 密度プロット（ヒートマップ）
+- **ゲーティング**: 矩形・円（マウスでサイズ変更）、任意多角形（点を置いて作成）、象限ゲート
+- **集計**: 各ゲートの細胞数・頻度（%）・MFI（中央値 / 幾何平均）
+- **グループ統計**:
+  - 2 群: Student t / Welch t / Mann–Whitney U
+  - 多群: 一元配置 ANOVA + Tukey HSD / Kruskal–Wallis + Dunn
+- **オーバーレイヒストグラム**: 複数サンプル・グループの重ね描き（正規化オプション）
+- **出力**: Nature 準拠テーマ（89/183 mm 幅、Arial/Helvetica、0.25–1 pt 線幅）。
+  PDF / SVG（ベクター）/ 高解像度 PNG、集計表 CSV。
 
 ## セットアップ（自分の PC で）
 
-python -m venv .venv .venv\Scripts\activate pip install -r requirements.txt
+```bash
+# 推奨: 仮想環境
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 
-## 起動
+pip install -r requirements.txt
+```
 
+## 起動（Windows：いちばん簡単）
+
+**`start_flowscope.bat` をダブルクリック**するだけで、仮想環境の有効化とアプリ起動を
+自動で行います。ブラウザで `http://localhost:8501` が開きます。
+止めるときはその黒いウィンドウを閉じるか `Ctrl+C`。
+
+> 初回だけ、上の「セットアップ」（`python -m venv .venv` と `pip install`）が必要です。
+> GitHub で更新をマージしたら、`update_flowscope.bat` をダブルクリックすると
+> 最新コードの取得と依存関係の更新をまとめて行えます。
+
+## 起動（コマンドで）
+
+```bash
 streamlit run app.py
+```
 
-ブラウザで http://localhost:8501 が開きます。
+ブラウザで `http://localhost:8501` が開きます。
+
+## ディレクトリ構成
+
+```
+flowscope/
+  __init__.py
+  io/
+    __init__.py
+    fcs_loader.py       # FCS 読み込み（flowio ベース）
+    atx_loader.py       # Attune .atx 読み込み（アーカイブ展開 → FCS）
+    sample.py           # Sample データモデル
+  analysis/
+    __init__.py
+    transforms.py       # logicle / arcsinh / log 変換
+    compensation.py     # スピルオーバー補償
+    gating.py           # 矩形 / 円 / 多角形 / 象限ゲート判定
+    statistics.py       # MFI・頻度計算、群間統計
+  plotting/
+    __init__.py
+    theme.py            # Nature 準拠 matplotlib テーマ
+    figures.py          # ヒストグラム・ドットプロット・オーバーレイ描画
+app.py                  # Streamlit エントリーポイント
+requirements.txt
+tests/                  # 解析ロジックの単体テスト
+```
 
 ## テスト
 
+```bash
 python -m pytest tests/ -q
+```
