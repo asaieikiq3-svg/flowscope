@@ -127,7 +127,9 @@ button.seg.active {
   display: grid;
   gap: 12px;
 }
-.plot-cell.dragging { opacity: 0.5; }
+/* While a card is being dragged, outline it instead of fading it. A stuck
+   opacity was making plots look half-transparent, so we avoid opacity here. */
+.plot-cell.dragging .plot-card { outline: 2px dashed var(--accent); }
 
 .plot-card {
   border: 1px solid var(--border);
