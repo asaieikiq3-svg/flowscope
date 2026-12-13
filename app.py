@@ -120,6 +120,9 @@ def _init_state() -> None:
     st.session_state.setdefault("marker_names_by_origin", {})  # origin -> {detector -> marker}
     st.session_state.setdefault("fluor_names", {})             # detector -> fluorophore (auto)
     st.session_state.setdefault("loaded_paths", [])            # files/folders loaded (for session restore)
+    st.session_state.setdefault("plot_specs", [])              # list of per-plot config dicts
+    st.session_state.setdefault("plot_cols", 2)                # grid columns
+    st.session_state.setdefault("_plot_seq", 0)                # id counter for plots
 
 
 def T(key: str, **fmt) -> str:
@@ -1113,87 +1116,184 @@ def _build_gate(kind: str, xch: str, ych: str) -> Optional[Gate]:
     return None
 
 
+_PLOT_KINDS = ["Histogram (1-D)", "Dot plot", "Density"]
+
+
+def _new_plot_spec(sample_id: str) -> dict:
+    """Create a default plot spec bound to a sample id."""
+    st.session_state["_plot_seq"] += 1
+    return {
+        "pid": st.session_state["_plot_seq"],
+        "sample_id": sample_id,
+        "kind": "Dot plot",
+        "x": None,          # raw channel name (resolved in the editor)
+        "y": None,
+        "transform": "logicle",
+        "bins": 256,
+        "compensate": True,
+        "x_auto": True, "x_min": 0.0, "x_max": 1.0,
+        "y_auto": True, "y_min": 0.0, "y_max": 1.0,
+    }
+
+
+def _move_plot(idx: int, new_pos: int) -> None:
+    """Move the plot at ``idx`` to 0-based ``new_pos``; others shift."""
+    specs = st.session_state["plot_specs"]
+    if 0 <= idx < len(specs) and 0 <= new_pos < len(specs) and new_pos != idx:
+        spec = specs.pop(idx)
+        specs.insert(new_pos, spec)
+
+
+def _render_plot(spec: dict, idx: int, total: int) -> None:
+    """Render one plot cell: header (position/delete), settings, figure."""
+    samples: dict[str, Sample] = st.session_state["samples"]
+    pid = spec["pid"]
+
+    # Header: title, position mover, delete.
+    h1, h2, h3 = st.columns([2, 2, 1])
+    h1.markdown(f"**{T('plot_n', i=idx + 1)}**")
+    with h2:
+        new_pos = st.selectbox(
+            T("plot_position"), list(range(1, total + 1)), index=idx,
+            key=f"pos_{pid}", label_visibility="collapsed",
+        )
+        if new_pos - 1 != idx:
+            _move_plot(idx, new_pos - 1)
+            st.rerun()
+    with h3:
+        if st.button(T("plot_delete"), key=f"del_{pid}", use_container_width=True):
+            st.session_state["plot_specs"] = [
+                s for s in st.session_state["plot_specs"] if s["pid"] != pid
+            ]
+            st.rerun()
+
+    # Settings (collapsed by default to keep the grid compact).
+    with st.expander(T("plot_settings"), expanded=False):
+        ids = list(samples.keys())
+        if spec["sample_id"] not in ids:
+            spec["sample_id"] = ids[0]
+        spec["sample_id"] = st.selectbox(
+            T("plot_sample"), ids, index=ids.index(spec["sample_id"]),
+            format_func=_label_for, key=f"samp_{pid}",
+        )
+        spec["kind"] = st.radio(
+            T("plot_kind"), _PLOT_KINDS, index=_PLOT_KINDS.index(spec["kind"]),
+            horizontal=True, key=f"kind_{pid}",
+        )
+        spec["compensate"] = st.checkbox(
+            "Apply embedded compensation", value=spec.get("compensate", True),
+            key=f"comp_{pid}",
+        )
+        sample = samples[spec["sample_id"]]
+        spec["x"] = _two_step_channel_picker(sample, f"x_{pid}", "X channel")
+        if spec["kind"] != "Histogram (1-D)":
+            spec["y"] = _two_step_channel_picker(sample, f"y_{pid}", "Y channel")
+        else:
+            spec["y"] = spec["x"]
+        tname, tparams = _transform_controls(f"tf_{pid}")
+        spec["transform"] = tname
+        spec["_tparams"] = tparams
+        spec["bins"] = st.slider(T("bins"), 32, 512, int(spec.get("bins", 256)), key=f"bins_{pid}")
+
+        # Axis range: auto by default, manual optional.
+        rmode = st.radio(
+            T("axis_range"), [T("axis_auto"), T("axis_manual")],
+            horizontal=True, key=f"rng_{pid}",
+            index=0 if spec.get("x_auto", True) else 1,
+        )
+        manual = rmode == T("axis_manual")
+        spec["x_auto"] = not manual
+        spec["y_auto"] = not manual
+        if manual:
+            rc = st.columns(4)
+            spec["x_min"] = rc[0].number_input(T("x_min"), value=float(spec["x_min"]), key=f"xmn_{pid}")
+            spec["x_max"] = rc[1].number_input(T("x_max"), value=float(spec["x_max"]), key=f"xmx_{pid}")
+            spec["y_min"] = rc[2].number_input(T("y_min"), value=float(spec["y_min"]), key=f"ymn_{pid}")
+            spec["y_max"] = rc[3].number_input(T("y_max"), value=float(spec["y_max"]), key=f"ymx_{pid}")
+
+    # Build and show the figure.
+    sample = samples[spec["sample_id"]]
+    if spec.get("compensate", True):
+        sample = auto_compensate(sample)
+    tname = spec["transform"]
+    tparams = spec.get("_tparams") or dict(TRANSFORM_DEFAULTS.get(tname, {}))
+    xraw, yraw = spec["x"], spec["y"]
+    xch = _channel_display(sample, xraw)
+    ych = _channel_display(sample, yraw)
+
+    if spec["kind"] == "Histogram (1-D)":
+        fig = histogram(_tx(sample, xraw, tname, tparams), bins=spec["bins"], xlabel=xch)
+    elif spec["kind"] == "Dot plot":
+        fig = dot_plot(
+            _tx(sample, xraw, tname, tparams), _tx(sample, yraw, tname, tparams),
+            xlabel=xch, ylabel=ych,
+        )
+    else:
+        fig = density_plot(
+            _tx(sample, xraw, tname, tparams), _tx(sample, yraw, tname, tparams),
+            xlabel=xch, ylabel=ych, bins=spec["bins"],
+        )
+
+    # Apply manual axis ranges.
+    ax = fig.axes[0] if fig.axes else None
+    if ax is not None and not spec.get("x_auto", True):
+        ax.set_xlim(spec["x_min"], spec["x_max"])
+        if spec["kind"] != "Histogram (1-D)":
+            ax.set_ylim(spec["y_min"], spec["y_max"])
+
+    st.pyplot(fig, use_container_width=True)
+    st.session_state["last_fig"] = fig
+
+
 def _tab_plots() -> None:
-    st.subheader("2. Plots & gating")
+    st.subheader(T("plots_title"))
     samples: dict[str, Sample] = st.session_state["samples"]
     if not samples:
-        st.info("Load data first.")
+        st.info(T("no_samples"))
         return
 
-    sid = _pick_one_sample("plot_sample")
-    if sid is None:
-        return
-    sample = samples[sid]
+    ids = list(samples.keys())
 
-    if st.checkbox("Apply embedded compensation (if present)", value=True, key="comp_on"):
-        sample = auto_compensate(sample)
-
-    left, right = st.columns([1, 2])
-    with left:
-        plot_kind = st.radio("Plot type", ["Histogram (1-D)", "Dot plot", "Density"], key="pk")
-        # Two-step channel picker: choose detector (shows marker), then A/H/W.
-        xraw = _two_step_channel_picker(sample, "plot_x", "X channel")
-        yraw = xraw  # default so gating has a bound Y even in 1-D histogram
-        if plot_kind != "Histogram (1-D)":
-            yraw = _two_step_channel_picker(sample, "plot_y", "Y channel")
-        xch = _channel_display(sample, xraw)
-        ych = _channel_display(sample, yraw)
-        tname, tparams = _transform_controls("plot")
-        bins = st.slider("Bins", 32, 512, 256, key="bins")
-
-    with right:
-        if plot_kind == "Histogram (1-D)":
-            fig = histogram(_tx(sample, xraw, tname, tparams), bins=bins, xlabel=xch)
-        elif plot_kind == "Dot plot":
-            fig = dot_plot(
-                _tx(sample, xraw, tname, tparams),
-                _tx(sample, yraw, tname, tparams),
-                xlabel=xch, ylabel=ych,
-            )
-        else:
-            fig = density_plot(
-                _tx(sample, xraw, tname, tparams),
-                _tx(sample, yraw, tname, tparams),
-                xlabel=xch, ylabel=ych, bins=bins,
-            )
-        st.pyplot(fig, use_container_width=True)
-        st.session_state["last_fig"] = fig
-
-    st.divider()
-    st.markdown("#### Gating")
-    if plot_kind == "Histogram (1-D)":
-        st.info("Gating needs two channels. Switch to a Dot plot or Density plot.")
-        return
-
-    gate_kind = st.selectbox(
-        "Gate shape", ["Rectangle", "Ellipse / circle", "Polygon", "Quadrant"], key="gk"
-    )
-    gate = _build_gate(gate_kind, xraw, yraw)
-    if gate is not None and st.button("Compute gate statistics"):
-        # Gate operates in the transformed display space, so build a transformed
-        # view of the sample for evaluation.
-        tx_x = _tx(sample, xraw, tname, tparams)
-        tx_y = _tx(sample, yraw, tname, tparams)
-        mask = gate.contains(tx_x, tx_y)
-        n_in = int(mask.sum())
-        st.success(
-            f"Events in gate: **{n_in:,}** / {sample.n_events:,} "
-            f"({100.0 * n_in / sample.n_events:.2f}% of parent)"
+    # --- top controls: columns, add one, add many -----------------------
+    top = st.columns([1, 2, 3])
+    with top[0]:
+        st.session_state["plot_cols"] = st.selectbox(
+            T("plots_cols"), [1, 2, 3, 4],
+            index=[1, 2, 3, 4].index(st.session_state.get("plot_cols", 2)),
+            key="plot_cols_sel",
         )
-        # MFI of the gated population on each plotted channel (raw scale).
-        if n_in > 0:
-            gx = sample.values(xraw)[mask]
-            gy = sample.values(yraw)[mask]
-            st.dataframe(
-                pd.DataFrame(
-                    {
-                        "Channel": [xch, ych],
-                        "Median (MFI)": [median_fluorescence(gx), median_fluorescence(gy)],
-                        "Geo-mean": [geometric_mfi(gx), geometric_mfi(gy)],
-                    }
-                ),
-                hide_index=True,
-            )
+    with top[1]:
+        st.write("")
+        if st.button(T("plots_add"), use_container_width=True, key="add_plot"):
+            st.session_state["plot_specs"].append(_new_plot_spec(ids[0]))
+            st.rerun()
+    with top[2]:
+        multi = st.multiselect(
+            T("select_samples"), ids, format_func=_label_for, key="add_multi_sel",
+            label_visibility="collapsed", placeholder=T("select_samples"),
+        )
+        if st.button(T("plots_add_multi"), key="add_multi") and multi:
+            for mid in multi:
+                st.session_state["plot_specs"].append(_new_plot_spec(mid))
+            st.rerun()
+
+    specs = st.session_state["plot_specs"]
+    if not specs:
+        st.info(T("plots_none"))
+        return
+
+    # --- grid of plots --------------------------------------------------
+    ncols = int(st.session_state["plot_cols"])
+    total = len(specs)
+    for row_start in range(0, total, ncols):
+        cols = st.columns(ncols)
+        for j in range(ncols):
+            i = row_start + j
+            if i >= total:
+                break
+            with cols[j]:
+                with st.container(border=True):
+                    _render_plot(specs[i], i, total)
 
 
 # --------------------------------------------------------------------------
