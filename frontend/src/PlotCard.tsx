@@ -102,11 +102,8 @@ export function PlotCard({
         {kind === "density" && (
           <button
             className={gating ? "icon-btn active" : "icon-btn"}
-            title="Polygon gate"
-            onClick={() => {
-              setGating(!gating);
-              resetGate();
-            }}
+            title={gating ? "Finish editing gate" : "Draw polygon gate"}
+            onClick={() => setGating(!gating)}
           >
             ✏️
           </button>
@@ -157,16 +154,21 @@ export function PlotCard({
               <div className="gate-hint muted">
                 {closed
                   ? "Gate closed. Drag vertices to edit."
-                  : "Click to add vertices; double-click to close the gate."}
+                  : "Click to add points. Click the first point (or double-click) to close."}
+                {" "}
+                {!closed && polygon.length >= 3 && (
+                  <button className="link-btn" onClick={() => setClosed(true)}>close gate</button>
+                )}
                 {" "}
                 <button className="link-btn" onClick={resetGate}>reset</button>
               </div>
             )}
-            {gating ? (
+            {gating || polygon.length > 0 ? (
               <DensityGatePlot
                 data={data as DensityData}
                 polygon={polygon}
                 closed={closed}
+                readOnly={!gating}
                 onPolygonChange={setPolygon}
                 onClose={() => setClosed(true)}
               />
@@ -177,7 +179,7 @@ export function PlotCard({
         )}
         {data && <p className="muted">{data.n.toLocaleString()} events</p>}
 
-        {gating && stats && (
+        {closed && stats && (
           <div className="gate-stats">
             <div className="gate-stat-line">
               <b>{stats.n_in.toLocaleString()}</b> / {stats.n_parent.toLocaleString()} events
