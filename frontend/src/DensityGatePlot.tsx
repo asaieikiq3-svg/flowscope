@@ -187,24 +187,25 @@ export function DensityGatePlot({
         {polygon.length > 0 && (
           <polyline
             points={pointsAttr + (closed && pxPts.length ? ` ${pxPts[0].px},${pxPts[0].py}` : "")}
-            fill={closed ? "rgba(76,141,255,0.12)" : "none"}
+            fill={closed ? "rgba(76,141,255,0.10)" : "none"}
             stroke="#4c8dff"
             strokeWidth={1.5}
           />
         )}
-        {pxPts.map((p, i) => (
-          <circle
-            key={i}
-            cx={p.px}
-            cy={p.py}
-            r={i === 0 && !closed ? 6 : 4}
-            fill={i === 0 && !closed ? "#ffd166" : "#4c8dff"}
-            stroke="white"
-            strokeWidth={1}
-            style={{ cursor: readOnly ? "default" : "grab" }}
-            onMouseDown={(e) => onVertexDown(i, e)}
-          />
-        ))}
+        {!readOnly &&
+          pxPts.map((p, i) => (
+            <circle
+              key={i}
+              cx={p.px}
+              cy={p.py}
+              r={i === 0 && !closed ? 6 : 4}
+              fill={i === 0 && !closed ? "#ffd166" : "#4c8dff"}
+              stroke="white"
+              strokeWidth={1}
+              style={{ cursor: "grab" }}
+              onMouseDown={(e) => onVertexDown(i, e)}
+            />
+          ))}
       </svg>
     </div>
   );
