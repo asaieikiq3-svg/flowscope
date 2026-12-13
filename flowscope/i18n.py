@@ -99,6 +99,7 @@ STRINGS: dict[str, dict[str, str]] = {
     "col_fluor": {"EN": "Fluorophore (auto)", "JA": "蛍光色素（自動）"},
     "apply_markers": {"EN": "Apply marker names", "JA": "マーカー名を適用"},
     "marker_target": {"EN": "Target folder: {origin}", "JA": "対象フォルダ: {origin}"},
+    "marker_folder_pick": {"EN": "Choose folder to edit", "JA": "編集するフォルダを選択"},
     "group_by_origin": {"EN": "Group samples by source", "JA": "読み込み元ごとに分けて表示"},
     "origin_section": {"EN": "📁 {origin} ({n})", "JA": "📁 {origin}（{n}件）"},
     "no_match": {"EN": "No samples match the filter.", "JA": "検索条件に一致するサンプルがありません。"},
