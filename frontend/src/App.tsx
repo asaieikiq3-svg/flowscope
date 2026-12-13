@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type SampleMeta } from "./api";
 import { SampleTree } from "./SampleTree";
+import { PlotPanel } from "./PlotPanel";
 
 // M1 shell: load data by local path, then show samples grouped by origin/group
 // in a collapsible tree (fixing the "sample list is hard to read" complaint).
@@ -82,6 +83,11 @@ export function App() {
           Samples <span className="muted">({samples.length} samples, {totalEvents.toLocaleString()} events)</span>
         </h2>
         <SampleTree samples={samples} onChanged={refresh} />
+      </section>
+
+      <section className="panel">
+        <h2>Plot</h2>
+        <PlotPanel samples={samples} />
       </section>
     </div>
   );

@@ -22,6 +22,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from flowscope.channels import group_by_detector
+from flowscope.analysis.compensation import auto_compensate
+from .plotting import TRANSFORM_DEFAULTS, density, histogram1d
 from .store import STORE
 
 app = FastAPI(title="FlowScope API", version="0.1.0")
@@ -72,6 +74,20 @@ class ChannelsResponse(BaseModel):
 class GroupUpdate(BaseModel):
     group: Optional[str] = None
     subgroup: Optional[str] = None
+
+
+class PlotRequest(BaseModel):
+    sample_id: str
+    kind: str = "density"        # "density" | "histogram"
+    x: str                       # raw channel name, e.g. "VL1-A"
+    y: Optional[str] = None      # required for density
+    transform: str = "logicle"
+    bins: int = 256
+    compensate: bool = True
+
+
+class TransformInfo(BaseModel):
+    transforms: list[str]
 
 
 # --------------------------------------------------------------------------
@@ -141,3 +157,35 @@ def set_group(sid: str, upd: GroupUpdate) -> SampleMeta:
         id=sid, name=s.name, origin=s.origin, group=s.group,
         subgroup=s.subgroup, n_events=s.n_events, n_channels=s.n_channels,
     )
+
+
+@app.get("/api/transforms", response_model=TransformInfo)
+def transforms() -> TransformInfo:
+    return TransformInfo(transforms=list(TRANSFORM_DEFAULTS.keys()))
+
+
+@app.post("/api/plot")
+def plot(req: PlotRequest) -> dict:
+    s = STORE.samples.get(req.sample_id)
+    if s is None:
+        raise HTTPException(status_code=404, detail="sample not found")
+    if req.compensate:
+        s = auto_compensate(s)
+
+    if req.x not in s.channel_names:
+        raise HTTPException(status_code=400, detail=f"unknown channel {req.x!r}")
+
+    if req.kind == "histogram":
+        data = histogram1d(s, req.x, transform=req.transform, bins=req.bins)
+        data["x_label"] = STORE.channel_label(req.x)
+        data["kind"] = "histogram"
+        return data
+
+    # density (default)
+    if not req.y or req.y not in s.channel_names:
+        raise HTTPException(status_code=400, detail="density needs a valid y channel")
+    data = density(s, req.x, req.y, transform=req.transform, bins=req.bins)
+    data["x_label"] = STORE.channel_label(req.x)
+    data["y_label"] = STORE.channel_label(req.y)
+    data["kind"] = "density"
+    return data

@@ -36,9 +36,59 @@ async function jsonOrThrow<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export interface DensityData {
+  kind: "density";
+  x_edges: number[];
+  y_edges: number[];
+  counts: number[][]; // [y][x]
+  x_min: number;
+  x_max: number;
+  y_min: number;
+  y_max: number;
+  n: number;
+  x_label: string;
+  y_label: string;
+}
+
+export interface HistogramData {
+  kind: "histogram";
+  edges: number[];
+  counts: number[];
+  x_min: number;
+  x_max: number;
+  n: number;
+  x_label: string;
+}
+
+export type PlotData = DensityData | HistogramData;
+
+export interface PlotRequest {
+  sample_id: string;
+  kind: "density" | "histogram";
+  x: string;
+  y?: string;
+  transform: string;
+  bins?: number;
+  compensate?: boolean;
+}
+
 export const api = {
   async health(): Promise<{ status: string; samples: number }> {
     return jsonOrThrow(await fetch("/api/health"));
+  },
+
+  async transforms(): Promise<{ transforms: string[] }> {
+    return jsonOrThrow(await fetch("/api/transforms"));
+  },
+
+  async plot(req: PlotRequest): Promise<PlotData> {
+    return jsonOrThrow(
+      await fetch("/api/plot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req),
+      })
+    );
   },
 
   async load(path: string): Promise<{ loaded: string[]; count: number }> {
