@@ -1,18 +1,18 @@
 import { useEffect, useState } from "react";
 import { api, type SampleMeta } from "./api";
 import { PlotCard, type PlotSpec } from "./PlotCard";
+import type { Gate } from "./gates";
 
-// Manages a grid of independent plots. "Density"/"Histogram" buttons add a new
-// plot of that kind immediately (no separate "add" step). Plots can be deleted
-// and reordered by dragging. This is B-1.
+// Manages a grid of plots and the central list of gates. Each plot references a
+// parent gate by id (or none); gates carry a running number ("Gate 1", ...).
 export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
   const [specs, setSpecs] = useState<PlotSpec[]>([]);
+  const [gates, setGates] = useState<Gate[]>([]);
   const [transforms, setTransforms] = useState<string[]>(["logicle"]);
   const [cols, setCols] = useState(2);
-  const [seq, setSeq] = useState(0);
+  const [seq, setSeq] = useState(0);        // plot id counter
+  const [gateSeq, setGateSeq] = useState(0); // gate number counter
   const [dragId, setDragId] = useState<number | null>(null);
-  // A plot cell is only draggable while its drag handle is held, so dragging a
-  // gate vertex never starts a card reorder.
   const [armedPid, setArmedPid] = useState<number | null>(null);
 
   useEffect(() => {
@@ -32,14 +32,56 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
         x: null,
         y: null,
         transform: "logicle",
-        parentGates: [],
-        depth: 0,
+        parentGateId: null,
       },
     ]);
   }
 
-  // Create a child plot gated on a parent plot's gate (the gating tree).
-  function addChild(parent: PlotSpec, gate: PlotSpec["parentGates"][number]) {
+  function update(pid: number, patch: Partial<PlotSpec>) {
+    setSpecs((prev) => prev.map((s) => (s.pid === pid ? { ...s, ...patch } : s)));
+  }
+
+  function remove(pid: number) {
+    setSpecs((prev) => prev.filter((s) => s.pid !== pid));
+  }
+
+  // --- gate registry operations --------------------------------------
+
+  // Create or update the gate a plot owns. Each plot keeps at most one gate it
+  // "owns" (gateId stored on the spec). Returns the gate id.
+  function upsertGate(spec: PlotSpec, vertices: number[][]): string {
+    const existingId = spec.ownGateId ?? null;
+    if (existingId) {
+      setGates((prev) =>
+        prev.map((g) => (g.id === existingId ? { ...g, vertices } : g))
+      );
+      return existingId;
+    }
+    const n = gateSeq + 1;
+    setGateSeq(n);
+    const id = `gate-${n}`;
+    const gate: Gate = {
+      id,
+      name: `Gate ${n}`,
+      sampleId: spec.sampleId,
+      x: spec.x!,
+      y: spec.y!,
+      transform: spec.transform,
+      vertices,
+      parentId: spec.parentGateId,
+    };
+    setGates((prev) => [...prev, gate]);
+    update(spec.pid, { ownGateId: id });
+    return id;
+  }
+
+  function renameGate(id: string, name: string) {
+    setGates((prev) => prev.map((g) => (g.id === id ? { ...g, name } : g)));
+  }
+
+  // Create a child plot that references a parent plot's own gate.
+  function createChild(parent: PlotSpec) {
+    if (!parent.ownGateId) return;
     const pid = seq + 1;
     setSeq(pid);
     const child: PlotSpec = {
@@ -49,23 +91,14 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
       x: null,
       y: null,
       transform: parent.transform,
-      parentGates: [...parent.parentGates, gate],
-      depth: parent.depth + 1,
+      parentGateId: parent.ownGateId,
     };
     setSpecs((prev) => {
       const idx = prev.findIndex((s) => s.pid === parent.pid);
       const next = [...prev];
-      next.splice(idx + 1, 0, child); // insert right after the parent
+      next.splice(idx + 1, 0, child);
       return next;
     });
-  }
-
-  function update(pid: number, patch: Partial<PlotSpec>) {
-    setSpecs((prev) => prev.map((s) => (s.pid === pid ? { ...s, ...patch } : s)));
-  }
-
-  function remove(pid: number) {
-    setSpecs((prev) => prev.filter((s) => s.pid !== pid));
   }
 
   function onDrop(targetPid: number) {
@@ -90,19 +123,13 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
     <div>
       <div className="plot-toolbar">
         <span className="muted">Add:</span>
-        <button className="seg" onClick={() => addPlot("density")}>
-          ➕ Density
-        </button>
-        <button className="seg" onClick={() => addPlot("histogram")}>
-          ➕ Histogram
-        </button>
+        <button className="seg" onClick={() => addPlot("density")}>➕ Density</button>
+        <button className="seg" onClick={() => addPlot("histogram")}>➕ Histogram</button>
         <span className="spacer" />
         <label className="muted">Columns</label>
         <select value={cols} onChange={(e) => setCols(Number(e.target.value))}>
           {[1, 2, 3, 4].map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
+            <option key={c} value={c}>{c}</option>
           ))}
         </select>
       </div>
@@ -130,10 +157,13 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
               <PlotCard
                 spec={spec}
                 samples={samples}
+                gates={gates}
                 transforms={transforms}
                 onChange={(patch) => update(spec.pid, patch)}
                 onDelete={() => remove(spec.pid)}
-                onCreateChild={(gate) => addChild(spec, gate)}
+                onUpsertGate={(verts) => upsertGate(spec, verts)}
+                onRenameGate={renameGate}
+                onCreateChild={() => createChild(spec)}
                 onArmDrag={() => setArmedPid(spec.pid)}
               />
             </div>
