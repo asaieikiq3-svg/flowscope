@@ -3,13 +3,13 @@ import {
   api,
   type DensityData,
   type GateStats,
-  type ParentGate,
   type PlotData,
   type SampleMeta,
 } from "./api";
 import { ChannelPicker } from "./ChannelPicker";
 import { PlotCanvas } from "./PlotCanvas";
 import { DensityGatePlot, type Pt } from "./DensityGatePlot";
+import { type Gate, isAncestorOrSelf, resolveChain } from "./gates";
 
 export interface PlotSpec {
   pid: number;
@@ -18,27 +18,31 @@ export interface PlotSpec {
   x: string | null;
   y: string | null;
   transform: string;
-  parentGates: ParentGate[]; // ancestor chain (gating tree); [] at top level
-  depth: number;             // 0 at top level, 1 for a child, etc.
+  parentGateId: string | null; // which gate this plot is gated on (or none)
+  ownGateId?: string | null;   // the gate this plot owns (drawn on it), if any
 }
 
-// One plot: controls, server-computed data, canvas, and (for density) a polygon
-// gating tool with live stats.
 export function PlotCard({
   spec,
   samples,
+  gates,
   transforms,
   onChange,
   onDelete,
+  onUpsertGate,
+  onRenameGate,
   onCreateChild,
   onArmDrag,
 }: {
   spec: PlotSpec;
   samples: SampleMeta[];
+  gates: Gate[];
   transforms: string[];
   onChange: (patch: Partial<PlotSpec>) => void;
   onDelete: () => void;
-  onCreateChild: (parentGate: ParentGate) => void;
+  onUpsertGate: (vertices: number[][]) => string;
+  onRenameGate: (id: string, name: string) => void;
+  onCreateChild: () => void;
   onArmDrag: () => void;
 }) {
   const [data, setData] = useState<PlotData | null>(null);
@@ -46,13 +50,16 @@ export function PlotCard({
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(true);
 
-  // Gating state (density only).
   const [gating, setGating] = useState(false);
   const [polygon, setPolygon] = useState<Pt[]>([]);
   const [closed, setClosed] = useState(false);
   const [stats, setStats] = useState<GateStats | null>(null);
 
-  const { sampleId, kind, x, y, transform } = spec;
+  const { sampleId, kind, x, y, transform, parentGateId } = spec;
+
+  // The ancestor chain from the referenced parent gate (root-first).
+  const parentChain = resolveChain(gates, parentGateId);
+  const chainKey = JSON.stringify(parentChain);
 
   useEffect(() => {
     if (!sampleId || !x) return;
@@ -63,7 +70,7 @@ export function PlotCard({
     api
       .plot({
         sample_id: sampleId, kind, x, y: y ?? undefined, transform, bins: 256,
-        parent_gates: spec.parentGates,
+        parent_gates: parentChain,
       })
       .then((d) => alive && setData(d))
       .catch((e) => alive && setErr((e as Error).message))
@@ -71,13 +78,14 @@ export function PlotCard({
     return () => {
       alive = false;
     };
-  }, [sampleId, kind, x, y, transform, spec.parentGates]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sampleId, kind, x, y, transform, chainKey]);
 
-  // Reset the gate if the plot's data source changes.
+  // Reset the in-progress gate drawing if the data source changes.
   useEffect(() => {
     resetGate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sampleId, x, y, transform]);
+  }, [sampleId, x, y, transform, chainKey]);
 
   function resetGate() {
     setPolygon([]);
@@ -85,11 +93,10 @@ export function PlotCard({
     setStats(null);
   }
 
-  // Once closed, (re)compute stats whenever the polygon changes — so dragging a
-  // vertex updates the counts live. Debounced slightly to avoid a request per
-  // mouse-move frame.
+  // When closed, register/update this plot's gate and (re)compute stats.
   useEffect(() => {
     if (!closed || polygon.length < 3 || !x || !y) return;
+    onUpsertGate(polygon.map((p) => [p.x, p.y]));
     const handle = setTimeout(() => {
       api
         .gateStats({
@@ -98,30 +105,39 @@ export function PlotCard({
           y,
           transform,
           vertices: polygon.map((p) => [p.x, p.y]),
-          parent_gates: spec.parentGates,
+          parent_gates: parentChain,
         })
         .then(setStats)
         .catch((e) => setErr((e as Error).message));
     }, 150);
     return () => clearTimeout(handle);
-  }, [closed, polygon, sampleId, x, y, transform, spec.parentGates]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [closed, polygon, sampleId, x, y, transform, chainKey]);
 
   const sample = samples.find((s) => s.id === sampleId);
+  const ownGate = gates.find((g) => g.id === spec.ownGateId);
+
+  // Gates that can be chosen as this plot's parent: same sample, and not a
+  // descendant of this plot's own gate (would create a cycle).
+  const parentOptions = gates.filter(
+    (g) =>
+      g.sampleId === sampleId &&
+      g.id !== spec.ownGateId &&
+      !(spec.ownGateId && isAncestorOrSelf(gates, g.parentId, spec.ownGateId))
+  );
 
   return (
     <div className="plot-card">
       <div className="plot-card-header">
-        <span
-          className="drag-handle"
-          title="Drag to reorder"
-          onMouseDown={onArmDrag}
-        >
-          ⠿
-        </span>
+        <span className="drag-handle" title="Drag to reorder" onMouseDown={onArmDrag}>⠿</span>
         <span className="plot-card-title">
-          {spec.depth > 0 && <span className="depth-badge" title="Child gate">↳{spec.depth}</span>}
           {kind === "density" ? "Density" : "Histogram"}
           {sample ? ` · ${sample.name}` : ""}
+          {parentGateId && (
+            <span className="parent-badge" title="Gated on">
+              ↳ {gates.find((g) => g.id === parentGateId)?.name ?? "?"}
+            </span>
+          )}
         </span>
         {kind === "density" && (
           <button
@@ -132,12 +148,8 @@ export function PlotCard({
             ✏️
           </button>
         )}
-        <button className="icon-btn" title="Settings" onClick={() => setOpen(!open)}>
-          ⚙
-        </button>
-        <button className="icon-btn danger" title="Delete" onClick={onDelete}>
-          🗑
-        </button>
+        <button className="icon-btn" title="Settings" onClick={() => setOpen(!open)}>⚙</button>
+        <button className="icon-btn danger" title="Delete" onClick={onDelete}>🗑</button>
       </div>
 
       {open && (
@@ -149,6 +161,21 @@ export function PlotCard({
               </option>
             ))}
           </select>
+
+          {/* Parent gate selector: change which gate this plot is gated on. */}
+          <div className="control">
+            <label className="muted">Parent gate</label>
+            <select
+              value={parentGateId ?? ""}
+              onChange={(e) => onChange({ parentGateId: e.target.value || null })}
+            >
+              <option value="">None (all events)</option>
+              {parentOptions.map((g) => (
+                <option key={g.id} value={g.id}>{g.name}</option>
+              ))}
+            </select>
+          </div>
+
           <div className="row-wrap">
             <ChannelPicker sampleId={sampleId} label="X" value={x} onChange={(raw) => onChange({ x: raw })} />
             {kind === "density" && (
@@ -205,6 +232,16 @@ export function PlotCard({
 
         {closed && stats && (
           <div className="gate-stats">
+            {ownGate && (
+              <div className="gate-name-row">
+                <input
+                  className="gate-name-edit"
+                  value={ownGate.name}
+                  onChange={(e) => onRenameGate(ownGate.id, e.target.value)}
+                  title="Rename this gate"
+                />
+              </div>
+            )}
             <div className="gate-stat-line">
               <b>{stats.n_in.toLocaleString()}</b> / {stats.n_parent.toLocaleString()} events
               (<b>{stats.percent.toFixed(2)}%</b> of parent)
@@ -212,13 +249,7 @@ export function PlotCard({
               <button
                 className="link-btn"
                 title="Open a new plot gated on this population"
-                onClick={() =>
-                  x && y &&
-                  onCreateChild({
-                    x, y, transform,
-                    vertices: polygon.map((p) => [p.x, p.y]),
-                  })
-                }
+                onClick={onCreateChild}
               >
                 ↳ create child plot
               </button>

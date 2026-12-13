@@ -204,12 +204,22 @@ button.seg.active {
 .gate-stat-table th { color: var(--muted); font-weight: normal; }
 
 /* Gating tree (M3-b) */
-.depth-badge {
+.parent-badge {
   display: inline-block;
-  margin-right: 6px;
-  padding: 0 5px;
+  margin-left: 6px;
+  padding: 0 6px;
   border-radius: 8px;
-  background: var(--accent);
-  color: white;
+  background: #2a3a5e;
+  color: #cfe0ff;
   font-size: 11px;
+}
+.gate-name-row { margin-bottom: 6px; }
+.gate-name-edit {
+  width: 140px;
+  padding: 2px 6px;
+  background: #11141a;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  font-weight: 600;
 }
