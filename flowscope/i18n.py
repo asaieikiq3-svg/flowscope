@@ -1,0 +1,91 @@
+"""Minimal two-language (English/Japanese) UI string table.
+
+Usage in the app::
+
+    from flowscope.i18n import tr
+    lang = st.session_state["lang"]       # "EN" or "JA"
+    st.subheader(tr("load_title", lang))
+
+``tr`` falls back to the key itself if a string is missing, so the app never
+crashes on an untranslated label.
+"""
+
+from __future__ import annotations
+
+STRINGS: dict[str, dict[str, str]] = {
+    # app chrome
+    "app_caption": {
+        "EN": "Local flow-cytometry analysis · FCS & Attune .atx · Nature-ready figures",
+        "JA": "ローカル実行のフローサイトメトリー解析 · FCS & Attune .atx · Nature 品質の図",
+    },
+    "tab_load": {"EN": "Load", "JA": "読み込み"},
+    "tab_plots": {"EN": "Plots & Gates", "JA": "プロット・ゲート"},
+    "tab_overlay": {"EN": "Overlay", "JA": "オーバーレイ"},
+    "tab_stats": {"EN": "Statistics", "JA": "統計"},
+    "tab_export": {"EN": "Export", "JA": "書き出し"},
+    "language": {"EN": "Language", "JA": "言語"},
+    # Load tab
+    "load_title": {"EN": "1. Load data", "JA": "1. データ読み込み"},
+    "load_caption": {
+        "EN": "Running locally, point FlowScope at a folder on your machine — no uploading. The uploader below is a fallback.",
+        "JA": "ローカル実行では、PC 上のフォルダを直接指定できます（アップロード不要）。下のアップローダーは補助用です。",
+    },
+    "path_label": {"EN": "Local file or folder path", "JA": "ファイル/フォルダのパス"},
+    "load_button": {"EN": "Load path", "JA": "読み込む"},
+    "uploader_label": {"EN": "…or upload files", "JA": "…またはファイルをアップロード"},
+    "loaded_n": {"EN": "Loaded {n} sample(s).", "JA": "{n} 件のサンプルを読み込みました。"},
+    "no_samples": {"EN": "No samples loaded yet.", "JA": "まだサンプルが読み込まれていません。"},
+    "group_setup": {
+        "EN": "⚙️ Group setup — define groups & subgroups",
+        "JA": "⚙️ グループ設定 — グループ／サブグループの定義",
+    },
+    "group_setup_help": {
+        "EN": "Two axes you can use however you like (e.g. Group = timepoint, Subgroup = treatment, or the reverse). Groups found in loaded files (including Attune .atx groups) are added automatically.",
+        "JA": "2 つの軸を自由に使えます（例：グループ＝時点、サブグループ＝処理、またはその逆）。読み込んだファイル（Attune .atx のグループを含む）のグループは自動で追加されます。",
+    },
+    "groups_header": {"EN": "Groups (edit a name to rename it everywhere)", "JA": "グループ（名前を書き換えると全体に反映）"},
+    "shared_subs_header": {"EN": "Shared subgroups (apply to every group)", "JA": "共通サブグループ（全グループに適用）"},
+    "pergroup_header": {"EN": "Per-group subgroups (optional)", "JA": "グループ別サブグループ（任意）"},
+    "pergroup_help": {
+        "EN": "Give a specific group its own subgroup names, in addition to the shared ones.",
+        "JA": "特定のグループに、共通とは別の固有サブグループ名を追加できます。",
+    },
+    "pick_group": {"EN": "Group", "JA": "グループ"},
+    "add_row_hint": {
+        "EN": "Edit a cell to rename; clear a cell and press Enter to add a new blank row.",
+        "JA": "セルを編集すると名前変更。新しい行に入力すると追加されます。",
+    },
+    "samples_header": {"EN": "Loaded samples & group assignment", "JA": "読み込み済みサンプルとグループ割り当て"},
+    "search_label": {
+        "EN": "🔍 Filter samples (matches name, group, subgroup, or folder)",
+        "JA": "🔍 サンプル検索（名前・グループ・サブグループ・フォルダで絞り込み）",
+    },
+    "show_folder": {"EN": "Show source folder in labels", "JA": "ラベルに元フォルダを表示"},
+    "shown_count": {
+        "EN": "{v} of {t} samples shown.",
+        "JA": "{t} 件中 {v} 件を表示。",
+    },
+    "bulk_header": {"EN": "Bulk assign all shown samples", "JA": "表示中のサンプルを一括割り当て"},
+    "bulk_group": {"EN": "Group", "JA": "グループ"},
+    "bulk_sub": {"EN": "Subgroup", "JA": "サブグループ"},
+    "set_group": {"EN": "Set group →", "JA": "グループを適用 →"},
+    "set_sub": {"EN": "Set subgroup →", "JA": "サブグループを適用 →"},
+    "bulk_group_done": {"EN": "Set group on {n} sample(s).", "JA": "{n} 件にグループを適用しました。"},
+    "bulk_sub_done": {"EN": "Set subgroup on {n} sample(s).", "JA": "{n} 件にサブグループを適用しました。"},
+    "col_sample": {"EN": "Sample", "JA": "サンプル"},
+    "col_folder": {"EN": "Folder", "JA": "フォルダ"},
+    "col_events": {"EN": "Events", "JA": "イベント数"},
+    "col_group": {"EN": "Group", "JA": "グループ"},
+    "col_subgroup": {"EN": "Subgroup", "JA": "サブグループ"},
+    "channel_details": {"EN": "Channel / parameter details", "JA": "チャンネル／パラメータ詳細"},
+}
+
+
+def tr(key: str, lang: str = "EN", **fmt) -> str:
+    """Translate ``key`` into ``lang`` (EN/JA); format with ``**fmt`` if given."""
+    entry = STRINGS.get(key)
+    if entry is None:
+        text = key
+    else:
+        text = entry.get(lang) or entry.get("EN") or key
+    return text.format(**fmt) if fmt else text
