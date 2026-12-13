@@ -41,6 +41,7 @@ from flowscope.analysis import (
     median_fluorescence,
 )
 from flowscope.analysis.compensation import auto_compensate, spillover_from_metadata
+from flowscope.i18n import tr
 from flowscope.io import Sample, load_atx, load_fcs, load_fcs_bytes
 from flowscope.io.atx_loader import AtxFormatError
 from flowscope.plotting import (
@@ -102,6 +103,12 @@ def _init_state() -> None:
     st.session_state.setdefault("group_defs", [])    # ordered user-defined group names
     st.session_state.setdefault("subgroup_opts", []) # shared subgroup names (all groups)
     st.session_state.setdefault("subgroup_by_group", {})  # group -> [per-group subgroup names]
+    st.session_state.setdefault("lang", "EN")        # UI language: "EN" or "JA"
+
+
+def T(key: str, **fmt) -> str:
+    """Translate a UI string into the current session language."""
+    return tr(key, st.session_state.get("lang", "EN"), **fmt)
 
 
 _init_state()
@@ -115,38 +122,37 @@ def _folder_of(path: Optional[str]) -> Optional[str]:
     return os.path.basename(parent) if parent else None
 
 
-def _make_sample_id(sample: Sample) -> str:
-    """Build a stable, unique id from the source path (fallback: counter).
+def _make_sample_id(sample: Sample, folder: Optional[str]) -> str:
+    """Build a DETERMINISTIC id so re-loading the same sample reuses its id.
 
-    Using the full source path keeps the id stable across reruns and unique
-    per file, which is what fixes the same-name collision.
+    The id is derived purely from stable attributes (source path, origin
+    group/folder, and sample name). Because it does not depend on object
+    identity or a counter, loading the same file again — or a Streamlit rerun
+    re-processing the uploader — resolves to the same id and does NOT create a
+    duplicate. This fixes samples multiplying on every regroup.
     """
-    if sample.source_path:
-        base = f"{sample.source_path}::{sample.name}"
-    else:
-        st.session_state["_id_counter"] += 1
-        base = f"{sample.name}#{st.session_state['_id_counter']}"
-    # Ensure uniqueness even if the same path is loaded twice.
-    sid = base
-    i = 1
-    while sid in st.session_state["samples"] and st.session_state["samples"][sid] is not sample:
-        i += 1
-        sid = f"{base}#{i}"
-    return sid
+    origin = sample.source_path or ""
+    bucket = sample.group or folder or sample.source_folder or ""
+    return f"{origin}::{bucket}::{sample.name}"
 
 
 def _store_sample(sample: Sample, folder: Optional[str] = None) -> str:
-    """Register a sample under a unique id; seed its group.
+    """Register a sample under a deterministic id; idempotent across reruns.
 
     Group priority: a group already set by the loader (e.g. the Attune group
     read from an .atx's experiment.xml) wins; otherwise the folder name; else
-    'ungrouped'. source_folder follows the same preference so same-named ATX
-    samples stay distinguishable.
+    'ungrouped'. If the id already exists, we keep the existing entry (and its
+    user-assigned group/subgroup) instead of overwriting or duplicating it.
     """
     loader_group = sample.group  # set by the ATX loader when known
     if sample.source_folder is None:
         sample.source_folder = folder if folder is not None else _folder_of(sample.source_path)
-    sid = _make_sample_id(sample)
+    sid = _make_sample_id(sample, folder)
+
+    if sid in st.session_state["samples"]:
+        # Already loaded — do not duplicate or clobber the user's grouping.
+        return sid
+
     sample.sample_id = sid
     initial_group = loader_group or folder or sample.source_folder or "ungrouped"
     sample.group = initial_group
@@ -200,8 +206,103 @@ def _load_path(path: str) -> list[str]:
     return loaded
 
 
+def _rename_group_everywhere(old: str, new: str) -> None:
+    """Rename a group: update defs, per-group subgroups, and all samples."""
+    if not new or old == new:
+        return
+    sdefs = st.session_state["group_defs"]
+    st.session_state["group_defs"] = [new if g == old else g for g in sdefs]
+    sgbg = st.session_state["subgroup_by_group"]
+    if old in sgbg:
+        sgbg[new] = sgbg.pop(old)
+    groups = st.session_state["groups"]
+    samples = st.session_state["samples"]
+    for sid in list(groups):
+        if groups[sid] == old:
+            groups[sid] = new
+            if sid in samples:
+                samples[sid].group = new
+
+
+def _group_editor(samples: dict, groups: dict) -> None:
+    """Editable list of group names. Editing a row renames that group in place
+    (propagating to every sample); adding a row creates a new group; clearing a
+    row removes it (its samples fall back to 'ungrouped')."""
+    defs = st.session_state["group_defs"]
+    df = pd.DataFrame({"Group": defs})
+    edited = st.data_editor(
+        df, num_rows="dynamic", hide_index=True, use_container_width=True,
+        key="group_defs_editor",
+        column_config={"Group": st.column_config.TextColumn(T("col_group"), required=False)},
+    )
+    new_names = [str(x).strip() for x in edited["Group"].tolist() if str(x).strip()]
+
+    # Position-based rename: compare against previous names row by row.
+    for i, old in enumerate(defs):
+        if i < len(new_names) and new_names[i] != old:
+            _rename_group_everywhere(old, new_names[i])
+    # Removed groups: present before, gone now -> move samples to ungrouped.
+    removed = [g for g in defs if g not in new_names]
+    for g in removed:
+        st.session_state["subgroup_by_group"].pop(g, None)
+        for sid in list(groups):
+            if groups[sid] == g:
+                groups[sid] = "ungrouped"
+                if sid in samples:
+                    samples[sid].group = "ungrouped"
+    # Commit the new ordered, de-duplicated list.
+    seen: set[str] = set()
+    st.session_state["group_defs"] = [
+        g for g in new_names if not (g in seen or seen.add(g))
+    ]
+    if st.session_state["group_defs"] != defs:
+        st.rerun()
+
+
+def _shared_subgroup_editor(subgroups: dict, samples: dict) -> None:
+    """Editable list of shared subgroup names; editing renames in place."""
+    opts = st.session_state["subgroup_opts"]
+    df = pd.DataFrame({"Subgroup": opts})
+    edited = st.data_editor(
+        df, num_rows="dynamic", hide_index=True, use_container_width=True,
+        key="subgroup_opts_editor",
+        column_config={"Subgroup": st.column_config.TextColumn(T("col_subgroup"), required=False)},
+    )
+    new_names = [str(x).strip() for x in edited["Subgroup"].tolist() if str(x).strip()]
+    for i, old in enumerate(opts):
+        if i < len(new_names) and new_names[i] != old:
+            # Rename this subgroup wherever it's assigned.
+            for sid in list(subgroups):
+                if subgroups[sid] == old:
+                    subgroups[sid] = new_names[i]
+                    if sid in samples:
+                        samples[sid].subgroup = new_names[i] or None
+    seen: set[str] = set()
+    st.session_state["subgroup_opts"] = [
+        s for s in new_names if not (s in seen or seen.add(s))
+    ]
+    if st.session_state["subgroup_opts"] != opts:
+        st.rerun()
+
+
+def _pergroup_subgroup_editor(group: str) -> None:
+    """Editable list of subgroups specific to one group."""
+    sgbg = st.session_state["subgroup_by_group"]
+    cur = sgbg.get(group, [])
+    df = pd.DataFrame({"Subgroup": cur})
+    edited = st.data_editor(
+        df, num_rows="dynamic", hide_index=True, use_container_width=True,
+        key=f"pergroup_editor_{group}",
+        column_config={"Subgroup": st.column_config.TextColumn(
+            T("col_subgroup"), required=False)},
+    )
+    new_names = [str(x).strip() for x in edited["Subgroup"].tolist() if str(x).strip()]
+    seen: set[str] = set()
+    sgbg[group] = [s for s in new_names if not (s in seen or seen.add(s))]
+
+
 def _tab_load() -> None:
-    st.subheader("1. Load data")
+    st.subheader(T("load_title"))
     st.caption(
         "Running locally, point FlowScope straight at a folder on your machine — "
         "no uploading. The uploader below is a fallback."
@@ -225,8 +326,15 @@ def _tab_load() -> None:
     uploaded = st.file_uploader(
         "…or upload files", type=["fcs", "atx"], accept_multiple_files=True
     )
+    # Process each uploaded file only once. Streamlit re-runs this block on
+    # every interaction; without this guard the same uploads would be ingested
+    # repeatedly, multiplying samples.
+    processed = st.session_state.setdefault("_uploaded_sigs", set())
     if uploaded:
         for uf in uploaded:
+            sig = (uf.name, uf.size)
+            if sig in processed:
+                continue
             try:
                 raw = uf.read()
                 if uf.name.lower().endswith(".atx"):
@@ -239,13 +347,14 @@ def _tab_load() -> None:
                 else:
                     nm = os.path.splitext(uf.name)[0]
                     _store_sample(load_fcs_bytes(raw, name=nm), folder="uploaded")
+                processed.add(sig)
             except Exception as e:  # noqa: BLE001
                 st.error(f"{uf.name}: {e}")
 
     samples: dict[str, Sample] = st.session_state["samples"]
     groups: dict[str, str] = st.session_state["groups"]
     if not samples:
-        st.info("No samples loaded yet.")
+        st.info(T("no_samples"))
         return
 
     subgroups: dict[str, str] = st.session_state["subgroups"]
@@ -257,123 +366,32 @@ def _tab_load() -> None:
     # Samples are classified on both axes, so either axis can mean timepoint,
     # condition, genotype, etc. — the user decides.
     # ====================================================================
-    with st.expander("⚙️ Group setup — define groups & subgroups", expanded=False):
-        st.caption(
-            "Two axes you can use however you like (e.g. Group = timepoint, "
-            "Subgroup = treatment — or the reverse). Groups found in loaded files "
-            "(including Attune .atx groups) are added automatically."
-        )
+    with st.expander(T("group_setup"), expanded=False):
+        st.caption(T("group_setup_help"))
 
         cset1, cset2 = st.columns(2)
+
+        # --- Groups: editable table; renaming a cell renames in place ----
         with cset1:
-            st.markdown("**Add group names** (one per line)")
-            add_text = st.text_area(
-                "add_groups", value="", key="group_add_text", height=110,
-                label_visibility="collapsed",
-                placeholder="e.g.\n0h\n2h\n12h",
-            )
-            if st.button("Add groups"):
-                for ln in add_text.splitlines():
-                    g = ln.strip()
-                    if g and g not in st.session_state["group_defs"]:
-                        st.session_state["group_defs"].append(g)
-                st.rerun()
+            st.markdown(f"**{T('groups_header')}**")
+            st.caption(T("add_row_hint"))
+            _group_editor(samples, groups)
+
+        # --- Shared subgroups: editable table ----------------------------
         with cset2:
-            st.markdown("**Shared subgroup names** (apply to every group)")
-            sub_text = st.text_area(
-                "subgroups", value="\n".join(st.session_state["subgroup_opts"]),
-                key="subgroup_opts_text", height=110,
-                label_visibility="collapsed",
-                placeholder="e.g.\nControl\nDrug A\nDrug B",
-            )
-            seen_s: set[str] = set()
-            st.session_state["subgroup_opts"] = [
-                x.strip() for x in sub_text.splitlines()
-                if x.strip() and not (x.strip() in seen_s or seen_s.add(x.strip()))
-            ]
+            st.markdown(f"**{T('shared_subs_header')}**")
+            st.caption(T("add_row_hint"))
+            _shared_subgroup_editor(subgroups, samples)
 
-        # --- optional: subgroups specific to one group ------------------
-        st.markdown("**Per-group subgroups** (optional — only for the chosen group)")
-        st.caption(
-            "Use this when one group needs its own subgroup names in addition to "
-            "(or instead of) the shared ones. Leave empty to just use the shared list."
+        # --- Per-group subgroups (optional) ------------------------------
+        st.markdown(f"**{T('pergroup_header')}**")
+        st.caption(T("pergroup_help"))
+        pg_group = st.selectbox(
+            T("pick_group"), st.session_state["group_defs"] or ["—"],
+            key="pergroup_pick",
         )
-        pg1, pg2 = st.columns([1, 2])
-        with pg1:
-            pg_group = st.selectbox(
-                "Group", st.session_state["group_defs"] or ["—"], key="pergroup_pick",
-            )
-        with pg2:
-            if pg_group and pg_group != "—":
-                cur_pg = st.session_state["subgroup_by_group"].get(pg_group, [])
-                pg_text = st.text_area(
-                    f"Subgroups only for '{pg_group}' (one per line)",
-                    value="\n".join(cur_pg), key=f"pergroup_text_{pg_group}", height=90,
-                )
-                seen_pg: set[str] = set()
-                st.session_state["subgroup_by_group"][pg_group] = [
-                    x.strip() for x in pg_text.splitlines()
-                    if x.strip() and not (x.strip() in seen_pg or seen_pg.add(x.strip()))
-                ]
-
-        st.divider()
-        # --- rename a group (propagates to all its samples) -------------
-        st.markdown("**Rename a group** (updates every sample in that group)")
-        rn1, rn2, rn3 = st.columns([2, 2, 1])
-        with rn1:
-            rn_old = st.selectbox(
-                "Group to rename", st.session_state["group_defs"] or ["—"],
-                key="rename_old",
-            )
-        with rn2:
-            rn_new = st.text_input("New name", key="rename_new")
-        with rn3:
-            st.write("")
-            st.write("")
-            if st.button("Rename", use_container_width=True):
-                new = rn_new.strip()
-                if new and rn_old and rn_old != "—":
-                    # Update the definition list (preserve order).
-                    st.session_state["group_defs"] = [
-                        new if g == rn_old else g
-                        for g in st.session_state["group_defs"]
-                    ]
-                    # Migrate per-group subgroup definitions to the new name.
-                    sgbg = st.session_state["subgroup_by_group"]
-                    if rn_old in sgbg:
-                        sgbg[new] = sgbg.pop(rn_old)
-                    # Propagate to every sample currently in that group.
-                    for sid in list(groups):
-                        if groups[sid] == rn_old:
-                            groups[sid] = new
-                            if sid in samples:
-                                samples[sid].group = new
-                    st.success(f"Renamed '{rn_old}' → '{new}'.")
-                    st.rerun()
-
-        # --- delete a group (samples fall back to 'ungrouped') ----------
-        st.markdown("**Remove a group**")
-        dl1, dl2 = st.columns([3, 1])
-        with dl1:
-            dl_group = st.selectbox(
-                "Group to remove", st.session_state["group_defs"] or ["—"],
-                key="del_group",
-            )
-        with dl2:
-            st.write("")
-            st.write("")
-            if st.button("Remove", use_container_width=True):
-                if dl_group and dl_group != "—":
-                    st.session_state["group_defs"] = [
-                        g for g in st.session_state["group_defs"] if g != dl_group
-                    ]
-                    st.session_state["subgroup_by_group"].pop(dl_group, None)
-                    for sid in list(groups):
-                        if groups[sid] == dl_group:
-                            groups[sid] = "ungrouped"
-                            if sid in samples:
-                                samples[sid].group = "ungrouped"
-                    st.rerun()
+        if pg_group and pg_group != "—":
+            _pergroup_subgroup_editor(pg_group)
 
     # Group options must always include every group actually in use, plus a
     # safe fallback, so the dropdown can display current assignments.
@@ -396,19 +414,15 @@ def _tab_load() -> None:
     all_sub_defs += [subgroups.get(sid, "") for sid in samples]
     sub_options = [""] + [s for s in dict.fromkeys(all_sub_defs) if s]
 
-    st.markdown("#### Loaded samples & group assignment")
+    st.markdown(f"#### {T('samples_header')}")
 
     # --- search + display options ---------------------------------------
     opt1, opt2 = st.columns([3, 2])
     with opt1:
-        query = st.text_input(
-            "🔍 Filter samples (matches name, group, subgroup, or folder)",
-            key="load_search",
-        ).strip().lower()
+        query = st.text_input(T("search_label"), key="load_search").strip().lower()
     with opt2:
         st.session_state["show_folder"] = st.checkbox(
-            "Show source folder in labels", value=st.session_state["show_folder"],
-            help="Append the origin folder, e.g. 'SampleA [24h] (folder_0h)'.",
+            T("show_folder"), value=st.session_state["show_folder"],
         )
     show_folder = st.session_state["show_folder"]
 
@@ -426,48 +440,47 @@ def _tab_load() -> None:
 
     visible = [(sid, s) for sid, s in samples.items() if _matches(sid, s)]
 
-    st.caption(
-        f"{len(visible)} of {len(samples)} samples shown. "
-        "Use the Group/Subgroup dropdowns to reassign. Same-named samples from "
-        "different groups are kept separate."
-    )
+    st.caption(T("shown_count", v=len(visible), t=len(samples)))
 
-    # --- bulk assignment for all shown samples (dropdown-driven) --------
-    st.markdown("**Bulk assign all shown samples**")
-    bulk1, bulk2, bulk3, bulk4 = st.columns([2, 2, 1, 1])
+    # --- bulk assignment for all shown samples --------------------------
+    # A dropdown with its own apply button on each axis, so the user picks a
+    # Group (or Subgroup) and clicks the button right beside it.
+    st.markdown(f"**{T('bulk_header')}**")
+    bulk1, bulk2, bulk3, bulk4 = st.columns([2, 1.4, 2, 1.4])
     with bulk1:
-        bulk_group = st.selectbox(
-            "Group", group_options, key="bulk_group_sel",
-        )
+        bulk_group = st.selectbox(T("bulk_group"), group_options, key="bulk_group_sel")
     with bulk2:
-        # Offer the shared subgroups plus any specific to the chosen group.
-        bulk_sub = st.selectbox(
-            "Subgroup", [""] + _subgroups_for(bulk_group), key="bulk_sub_sel",
-        )
-    with bulk3:
-        set_g = st.checkbox("set group", value=True, key="bulk_set_g")
-    with bulk4:
-        set_s = st.checkbox("set sub", value=False, key="bulk_set_s")
-    if st.button("Apply to shown", type="primary"):
-        for sid, _s in visible:
-            if set_g:
+        st.write("")
+        st.write("")
+        if st.button(T("set_group"), use_container_width=True, key="btn_set_group"):
+            for sid, _s in visible:
                 groups[sid] = bulk_group
                 samples[sid].group = bulk_group
-            if set_s:
+            st.success(T("bulk_group_done", n=len(visible)))
+            st.rerun()
+    with bulk3:
+        bulk_sub = st.selectbox(
+            T("bulk_sub"), [""] + _subgroups_for(bulk_group), key="bulk_sub_sel",
+        )
+    with bulk4:
+        st.write("")
+        st.write("")
+        if st.button(T("set_sub"), use_container_width=True, key="btn_set_sub"):
+            for sid, _s in visible:
                 subgroups[sid] = bulk_sub
                 samples[sid].subgroup = bulk_sub or None
-        st.success(f"Updated {len(visible)} sample(s).")
-        st.rerun()
+            st.success(T("bulk_sub_done", n=len(visible)))
+            st.rerun()
 
     # --- editable table with dropdown Group/Subgroup columns ------------
     rows = [
         {
             "_id": sid,
-            "Sample": s.name,
-            "Folder": s.source_folder or "",
-            "Events": s.n_events,
-            "Group": groups.get(sid, "ungrouped"),
-            "Subgroup": subgroups.get(sid, ""),
+            T("col_sample"): s.name,
+            T("col_folder"): s.source_folder or "",
+            T("col_events"): s.n_events,
+            T("col_group"): groups.get(sid, "ungrouped"),
+            T("col_subgroup"): subgroups.get(sid, ""),
         }
         for sid, s in visible
     ]
@@ -475,31 +488,32 @@ def _tab_load() -> None:
         pd.DataFrame(rows),
         hide_index=True,
         use_container_width=True,
-        disabled=["_id", "Sample", "Folder", "Events"],
+        disabled=["_id", T("col_sample"), T("col_folder"), T("col_events")],
         column_config={
             "_id": None,  # hidden internal id
-            "Group": st.column_config.SelectboxColumn(
-                "Group", options=group_options, required=True,
+            T("col_group"): st.column_config.SelectboxColumn(
+                T("col_group"), options=group_options, required=True,
             ),
-            "Subgroup": st.column_config.SelectboxColumn(
-                "Subgroup", options=sub_options, required=False,
+            T("col_subgroup"): st.column_config.SelectboxColumn(
+                T("col_subgroup"), options=sub_options, required=False,
             ),
         },
         key="sample_table",
     )
+    gcol, scol = T("col_group"), T("col_subgroup")
     for _, r in edited.iterrows():
         sid = r["_id"]
-        new_group = str(r["Group"]).strip() or "ungrouped"
-        new_sub = str(r["Subgroup"] or "").strip()
+        new_group = str(r[gcol]).strip() or "ungrouped"
+        new_sub = str(r[scol] or "").strip()
         groups[sid] = new_group
         subgroups[sid] = new_sub
         if sid in samples:
             samples[sid].group = new_group
             samples[sid].subgroup = new_sub or None
 
-    with st.expander("Channel / parameter details"):
+    with st.expander(T("channel_details")):
         sid_sel = st.selectbox(
-            "Sample",
+            T("col_sample"),
             [sid for sid, _ in visible] or list(samples.keys()),
             format_func=lambda sid: samples[sid].display_label(
                 groups.get(sid), show_folder
@@ -890,12 +904,23 @@ def _tab_export() -> None:
 # Layout
 # --------------------------------------------------------------------------
 
-st.title("FlowScope")
-st.caption(
-    "Local flow-cytometry analysis · FCS & Attune .atx · Nature-ready figures"
-)
+_title_col, _lang_col = st.columns([4, 1])
+with _title_col:
+    st.title("FlowScope")
+    st.caption(T("app_caption"))
+with _lang_col:
+    _lang = st.selectbox(
+        T("language"), ["EN", "JA"],
+        index=0 if st.session_state["lang"] == "EN" else 1,
+        key="lang_select",
+    )
+    if _lang != st.session_state["lang"]:
+        st.session_state["lang"] = _lang
+        st.rerun()
 
-tabs = st.tabs(["Load", "Plots & Gates", "Overlay", "Statistics", "Export"])
+tabs = st.tabs([
+    T("tab_load"), T("tab_plots"), T("tab_overlay"), T("tab_stats"), T("tab_export"),
+])
 with tabs[0]:
     _tab_load()
 with tabs[1]:
