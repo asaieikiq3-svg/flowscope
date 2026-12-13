@@ -101,6 +101,7 @@ def _init_state() -> None:
     st.session_state.setdefault("subgroups", {})     # sample_id -> subgroup label
     st.session_state.setdefault("group_defs", [])    # ordered user-defined group names
     st.session_state.setdefault("subgroup_opts", []) # shared subgroup names (all groups)
+    st.session_state.setdefault("subgroup_by_group", {})  # group -> [per-group subgroup names]
 
 
 _init_state()
@@ -278,7 +279,7 @@ def _tab_load() -> None:
                         st.session_state["group_defs"].append(g)
                 st.rerun()
         with cset2:
-            st.markdown("**Subgroup names** (shared across all groups)")
+            st.markdown("**Shared subgroup names** (apply to every group)")
             sub_text = st.text_area(
                 "subgroups", value="\n".join(st.session_state["subgroup_opts"]),
                 key="subgroup_opts_text", height=110,
@@ -290,6 +291,30 @@ def _tab_load() -> None:
                 x.strip() for x in sub_text.splitlines()
                 if x.strip() and not (x.strip() in seen_s or seen_s.add(x.strip()))
             ]
+
+        # --- optional: subgroups specific to one group ------------------
+        st.markdown("**Per-group subgroups** (optional — only for the chosen group)")
+        st.caption(
+            "Use this when one group needs its own subgroup names in addition to "
+            "(or instead of) the shared ones. Leave empty to just use the shared list."
+        )
+        pg1, pg2 = st.columns([1, 2])
+        with pg1:
+            pg_group = st.selectbox(
+                "Group", st.session_state["group_defs"] or ["—"], key="pergroup_pick",
+            )
+        with pg2:
+            if pg_group and pg_group != "—":
+                cur_pg = st.session_state["subgroup_by_group"].get(pg_group, [])
+                pg_text = st.text_area(
+                    f"Subgroups only for '{pg_group}' (one per line)",
+                    value="\n".join(cur_pg), key=f"pergroup_text_{pg_group}", height=90,
+                )
+                seen_pg: set[str] = set()
+                st.session_state["subgroup_by_group"][pg_group] = [
+                    x.strip() for x in pg_text.splitlines()
+                    if x.strip() and not (x.strip() in seen_pg or seen_pg.add(x.strip()))
+                ]
 
         st.divider()
         # --- rename a group (propagates to all its samples) -------------
@@ -313,6 +338,10 @@ def _tab_load() -> None:
                         new if g == rn_old else g
                         for g in st.session_state["group_defs"]
                     ]
+                    # Migrate per-group subgroup definitions to the new name.
+                    sgbg = st.session_state["subgroup_by_group"]
+                    if rn_old in sgbg:
+                        sgbg[new] = sgbg.pop(rn_old)
                     # Propagate to every sample currently in that group.
                     for sid in list(groups):
                         if groups[sid] == rn_old:
@@ -338,6 +367,7 @@ def _tab_load() -> None:
                     st.session_state["group_defs"] = [
                         g for g in st.session_state["group_defs"] if g != dl_group
                     ]
+                    st.session_state["subgroup_by_group"].pop(dl_group, None)
                     for sid in list(groups):
                         if groups[sid] == dl_group:
                             groups[sid] = "ungrouped"
@@ -351,7 +381,20 @@ def _tab_load() -> None:
     group_options = list(dict.fromkeys(
         st.session_state["group_defs"] + sorted(used_groups) + ["ungrouped"]
     ))
-    sub_options = [""] + st.session_state["subgroup_opts"]
+
+    def _subgroups_for(group: str) -> list[str]:
+        """Subgroup names valid for a group: shared list + that group's own."""
+        own = st.session_state["subgroup_by_group"].get(group, [])
+        merged = list(dict.fromkeys(st.session_state["subgroup_opts"] + own))
+        return merged
+
+    # Table column needs every valid value selectable (union across all groups),
+    # plus any subgroup already assigned to a sample, so current values show.
+    all_sub_defs = list(st.session_state["subgroup_opts"])
+    for _subs in st.session_state["subgroup_by_group"].values():
+        all_sub_defs += _subs
+    all_sub_defs += [subgroups.get(sid, "") for sid in samples]
+    sub_options = [""] + [s for s in dict.fromkeys(all_sub_defs) if s]
 
     st.markdown("#### Loaded samples & group assignment")
 
@@ -397,7 +440,10 @@ def _tab_load() -> None:
             "Group", group_options, key="bulk_group_sel",
         )
     with bulk2:
-        bulk_sub = st.selectbox("Subgroup", sub_options, key="bulk_sub_sel")
+        # Offer the shared subgroups plus any specific to the chosen group.
+        bulk_sub = st.selectbox(
+            "Subgroup", [""] + _subgroups_for(bulk_group), key="bulk_sub_sel",
+        )
     with bulk3:
         set_g = st.checkbox("set group", value=True, key="bulk_set_g")
     with bulk4:
