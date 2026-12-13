@@ -121,4 +121,35 @@ export const api = {
       })
     );
   },
+
+  async gateStats(req: {
+    sample_id: string;
+    x: string;
+    y: string;
+    transform: string;
+    compensate?: boolean;
+    vertices: number[][];
+  }): Promise<GateStats> {
+    return jsonOrThrow(
+      await fetch("/api/gate/stats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req),
+      })
+    );
+  },
 };
+
+export interface ChannelStat {
+  channel: string;
+  label: string;
+  median: number;
+  geo_mean: number;
+}
+
+export interface GateStats {
+  n_in: number;
+  n_parent: number;
+  percent: number;
+  channel_stats: ChannelStat[];
+}
