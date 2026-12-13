@@ -727,7 +727,19 @@ def _tab_load() -> None:
             format_func=lambda v: T("marker_scope_all") if v == "all" else T("marker_scope_folder"),
             horizontal=True, key="marker_scope_radio",
         )
-        _marker_editor(s, scope)
+        # When editing per folder, expose an explicit folder picker so it is
+        # clear which folder is being edited (independent of the sample above).
+        edit_origin = s.origin or ""
+        if scope == "folder":
+            origin_list = list(dict.fromkeys(x.origin or "—" for x in samples.values()))
+            default_idx = origin_list.index(s.origin or "—") if (s.origin or "—") in origin_list else 0
+            edit_origin = st.selectbox(
+                T("marker_folder_pick"), origin_list, index=default_idx,
+                key="marker_folder_pick",
+            )
+        # Use a representative sample from the chosen folder for its detectors.
+        rep = next((x for x in samples.values() if (x.origin or "—") == edit_origin), s)
+        _marker_editor(rep, scope, edit_origin)
 
 
 # --------------------------------------------------------------------------
@@ -827,18 +839,17 @@ def _channel_display(sample: Sample, raw_name: str) -> str:
     return f"{base}-{param}" if param else base
 
 
-def _marker_editor(sample: Sample, scope: str) -> None:
+def _marker_editor(sample: Sample, scope: str, origin: str) -> None:
     """Edit detector -> marker names. Fluorophore is shown read-only.
 
-    ``scope`` is 'all' (global map) or 'folder' (this sample's origin map).
+    ``scope`` is 'all' (global map) or 'folder' (the ``origin`` folder's map).
     Committed on an Apply button. The fluorophore column is auto-extracted from
     the FCS $PnS label and cannot be edited.
     """
     by_det = group_by_detector(sample.channel_names)
     detectors = list(by_det.keys())
-    origin = sample.origin or ""
 
-    # Show which folder "this folder only" refers to.
+    # Confirm which folder "this folder only" refers to.
     if scope == "folder":
         st.caption(T("marker_target", origin=origin or "—"))
 
