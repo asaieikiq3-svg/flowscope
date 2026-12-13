@@ -62,6 +62,13 @@ export interface HistogramData {
 
 export type PlotData = DensityData | HistogramData;
 
+export interface ParentGate {
+  x: string;
+  y: string;
+  transform: string;
+  vertices: number[][];
+}
+
 export interface PlotRequest {
   sample_id: string;
   kind: "density" | "histogram";
@@ -70,6 +77,7 @@ export interface PlotRequest {
   transform: string;
   bins?: number;
   compensate?: boolean;
+  parent_gates?: ParentGate[];
 }
 
 export const api = {
@@ -129,6 +137,7 @@ export const api = {
     transform: string;
     compensate?: boolean;
     vertices: number[][];
+    parent_gates?: ParentGate[];
   }): Promise<GateStats> {
     return jsonOrThrow(
       await fetch("/api/gate/stats", {
