@@ -104,6 +104,12 @@ def _init_state() -> None:
     st.session_state.setdefault("subgroup_opts", []) # shared subgroup names (all groups)
     st.session_state.setdefault("subgroup_by_group", {})  # group -> [per-group subgroup names]
     st.session_state.setdefault("lang", "EN")        # UI language: "EN" or "JA"
+    # Grouping scope: "common" = one shared set of group/subgroup names across
+    # all folders; "perfolder" = each origin edits its own lists. Either way the
+    # group *identity* downstream is the name, so identical names still merge.
+    st.session_state.setdefault("group_scope", "common")
+    st.session_state.setdefault("group_defs_by_origin", {})   # origin -> [group names]
+    st.session_state.setdefault("subgroup_opts_by_origin", {})  # origin -> [subgroup names]
 
 
 def T(key: str, **fmt) -> str:
@@ -213,24 +219,6 @@ def _load_path(path: str) -> list[str]:
     return loaded
 
 
-def _rename_group_everywhere(old: str, new: str) -> None:
-    """Rename a group: update defs, per-group subgroups, and all samples."""
-    if not new or old == new:
-        return
-    sdefs = st.session_state["group_defs"]
-    st.session_state["group_defs"] = [new if g == old else g for g in sdefs]
-    sgbg = st.session_state["subgroup_by_group"]
-    if old in sgbg:
-        sgbg[new] = sgbg.pop(old)
-    groups = st.session_state["groups"]
-    samples = st.session_state["samples"]
-    for sid in list(groups):
-        if groups[sid] == old:
-            groups[sid] = new
-            if sid in samples:
-                samples[sid].group = new
-
-
 def _clean_names(series) -> list[str]:
     """Ordered, de-duplicated, non-empty names from an editor column."""
     out: list[str] = []
@@ -244,77 +232,110 @@ def _clean_names(series) -> list[str]:
     return out
 
 
-def _group_editor(samples: dict, groups: dict) -> None:
-    """Editable list of group names. Edits are only committed when the Apply
-    button is pressed — editing cells no longer triggers heavy reprocessing.
+def _rename_group_for_ids(old: str, new: str, sids: list) -> None:
+    """Rename a group only for the given sample ids (used in per-folder mode)."""
+    if not new or old == new:
+        return
+    groups = st.session_state["groups"]
+    samples = st.session_state["samples"]
+    for sid in sids:
+        if groups.get(sid) == old:
+            groups[sid] = new
+            if sid in samples:
+                samples[sid].group = new
 
-    On Apply: renames propagate to every sample (position-based), and groups
-    deleted from the table send their samples back to 'ungrouped'."""
-    defs = st.session_state["group_defs"]
+
+def _group_editor(defs: list, editor_key: str, btn_key: str, scope_sids: list) -> None:
+    """Editable list of group names, committed on Apply.
+
+    ``defs`` is the current list to edit; the committed list is returned via a
+    rerun after writing it back. Renames propagate to the samples in
+    ``scope_sids`` only (all samples in common mode; one folder's in per-folder
+    mode); removed groups send those samples to 'ungrouped'.
+    """
     df = pd.DataFrame({"Group": pd.Series(defs, dtype="object")})
     edited = st.data_editor(
         df, num_rows="dynamic", hide_index=True, use_container_width=True,
-        key="group_defs_editor",
+        key=editor_key,
         column_config={"Group": st.column_config.TextColumn(T("col_group"), required=False)},
     )
-    if st.button(T("apply_groups"), key="apply_group_defs"):
+    if st.button(T("apply_groups"), key=btn_key):
         new_names = _clean_names(edited["Group"])
-        # Position-based rename against the previous list.
+        groups = st.session_state["groups"]
+        samples = st.session_state["samples"]
         for i, old in enumerate(defs):
             if i < len(new_names) and new_names[i] != old:
-                _rename_group_everywhere(old, new_names[i])
-        # Groups removed from the table -> their samples become ungrouped.
+                _rename_group_for_ids(old, new_names[i], scope_sids)
         for g in [g for g in defs if g not in new_names]:
-            st.session_state["subgroup_by_group"].pop(g, None)
-            for sid in list(groups):
-                if groups[sid] == g:
+            for sid in scope_sids:
+                if groups.get(sid) == g:
                     groups[sid] = "ungrouped"
                     if sid in samples:
                         samples[sid].group = "ungrouped"
-        st.session_state["group_defs"] = new_names
+        defs[:] = new_names  # mutate the list in place (it lives in session state)
         st.success(T("applied"))
         st.rerun()
 
 
-def _shared_subgroup_editor(subgroups: dict, samples: dict) -> None:
-    """Editable shared subgroup names; committed only on Apply."""
-    opts = st.session_state["subgroup_opts"]
+def _subgroup_editor(opts: list, editor_key: str, btn_key: str, scope_sids: list) -> None:
+    """Editable list of subgroup names, committed on Apply.
+
+    Renames propagate to the samples in ``scope_sids`` only. ``opts`` is mutated
+    in place so the backing session-state list stays the source of truth.
+    """
+    subgroups = st.session_state["subgroups"]
+    samples = st.session_state["samples"]
     df = pd.DataFrame({"Subgroup": pd.Series(opts, dtype="object")})
     edited = st.data_editor(
         df, num_rows="dynamic", hide_index=True, use_container_width=True,
-        key="subgroup_opts_editor",
+        key=editor_key,
         column_config={"Subgroup": st.column_config.TextColumn(T("col_subgroup"), required=False)},
     )
-    if st.button(T("apply_subs"), key="apply_shared_subs"):
+    if st.button(T("apply_subs"), key=btn_key):
         new_names = _clean_names(edited["Subgroup"])
-        # Position-based rename wherever a subgroup is assigned.
         for i, old in enumerate(opts):
             if i < len(new_names) and new_names[i] != old:
-                for sid in list(subgroups):
-                    if subgroups[sid] == old:
+                for sid in scope_sids:
+                    if subgroups.get(sid) == old:
                         subgroups[sid] = new_names[i]
                         if sid in samples:
                             samples[sid].subgroup = new_names[i] or None
-        st.session_state["subgroup_opts"] = new_names
+        opts[:] = new_names
         st.success(T("applied"))
         st.rerun()
 
 
-def _pergroup_subgroup_editor(group: str) -> None:
-    """Editable subgroups specific to one group; committed only on Apply."""
-    sgbg = st.session_state["subgroup_by_group"]
-    cur = sgbg.get(group, [])
-    df = pd.DataFrame({"Subgroup": pd.Series(cur, dtype="object")})
-    edited = st.data_editor(
-        df, num_rows="dynamic", hide_index=True, use_container_width=True,
-        key=f"pergroup_editor_{group}",
-        column_config={"Subgroup": st.column_config.TextColumn(
-            T("col_subgroup"), required=False)},
-    )
-    if st.button(T("apply_subs"), key=f"apply_pergroup_{group}"):
-        sgbg[group] = _clean_names(edited["Subgroup"])
-        st.success(T("applied"))
-        st.rerun()
+def _copy_assignment_by_name(
+    src_origin: str, dst_origins: list, ids_by_origin: dict
+) -> int:
+    """Copy group/subgroup from a source folder to others, matched by name.
+
+    For each sample in the source folder, find samples with the same ``name`` in
+    the destination folder(s) and copy the source's group and subgroup to them.
+    Returns the number of destination samples updated.
+    """
+    samples = st.session_state["samples"]
+    groups = st.session_state["groups"]
+    subgroups = st.session_state["subgroups"]
+
+    # Build name -> (group, subgroup) from the source folder.
+    src_map: dict[str, tuple] = {}
+    for sid in ids_by_origin.get(src_origin, []):
+        nm = samples[sid].name
+        src_map[nm] = (groups.get(sid, "ungrouped"), subgroups.get(sid, ""))
+
+    n = 0
+    for o in dst_origins:
+        for sid in ids_by_origin.get(o, []):
+            nm = samples[sid].name
+            if nm in src_map:
+                g, sub = src_map[nm]
+                groups[sid] = g
+                samples[sid].group = g
+                subgroups[sid] = sub
+                samples[sid].subgroup = sub or None
+                n += 1
+    return n
 
 
 def _render_sample_table(
@@ -440,39 +461,107 @@ def _tab_load() -> None:
     # Samples are classified on both axes, so either axis can mean timepoint,
     # condition, genotype, etc. — the user decides.
     # ====================================================================
+    # Origins present, in first-seen order.
+    origins = list(dict.fromkeys(
+        (s.origin or "—") for s in samples.values()
+    ))
+    ids_by_origin: dict[str, list] = {}
+    for sid, s in samples.items():
+        ids_by_origin.setdefault(s.origin or "—", []).append(sid)
+    all_sids = list(samples.keys())
+
     with st.expander(T("group_setup"), expanded=False):
         st.caption(T("group_setup_help"))
+
+        # --- scope toggle: shared across folders vs per-folder ----------
+        scope = st.radio(
+            T("scope_label"),
+            ["common", "perfolder"],
+            format_func=lambda v: T("scope_common") if v == "common" else T("scope_perfolder"),
+            horizontal=True,
+            index=0 if st.session_state["group_scope"] == "common" else 1,
+            key="group_scope_radio",
+        )
+        st.session_state["group_scope"] = scope
+        st.caption(T("scope_help"))
         st.info(T("edit_then_apply"))
 
-        cset1, cset2 = st.columns(2)
+        if scope == "common":
+            cset1, cset2 = st.columns(2)
+            with cset1:
+                st.markdown(f"**{T('groups_header')}**")
+                st.caption(T("add_row_hint"))
+                _group_editor(
+                    st.session_state["group_defs"], "group_defs_editor",
+                    "apply_group_defs", all_sids,
+                )
+            with cset2:
+                st.markdown(f"**{T('shared_subs_header')}**")
+                st.caption(T("add_row_hint"))
+                _subgroup_editor(
+                    st.session_state["subgroup_opts"], "subgroup_opts_editor",
+                    "apply_shared_subs", all_sids,
+                )
+        else:
+            # Per-folder: each origin edits its own group & subgroup lists.
+            gdbo = st.session_state["group_defs_by_origin"]
+            sobo = st.session_state["subgroup_opts_by_origin"]
+            for origin in origins:
+                sids = ids_by_origin.get(origin, [])
+                # Seed this origin's lists from the groups/subgroups in use.
+                gdbo.setdefault(origin, list(dict.fromkeys(
+                    groups.get(sid, "ungrouped") for sid in sids
+                )))
+                sobo.setdefault(origin, list(dict.fromkeys(
+                    x for x in (subgroups.get(sid, "") for sid in sids) if x
+                )))
+                with st.container(border=True):
+                    pf1, pf2 = st.columns(2)
+                    with pf1:
+                        st.markdown(f"**{T('perfolder_groups_for', origin=origin)}**")
+                        _group_editor(
+                            gdbo[origin], f"gdef_{origin}", f"apply_gdef_{origin}", sids,
+                        )
+                    with pf2:
+                        st.markdown(f"**{T('perfolder_subs_for', origin=origin)}**")
+                        _subgroup_editor(
+                            sobo[origin], f"sdef_{origin}", f"apply_sdef_{origin}", sids,
+                        )
 
-        # --- Groups: editable table; renaming a cell renames in place ----
-        with cset1:
-            st.markdown(f"**{T('groups_header')}**")
-            st.caption(T("add_row_hint"))
-            _group_editor(samples, groups)
+        # --- copy group/subgroup assignment to other folders (by name) --
+        if len(origins) >= 2:
+            st.divider()
+            st.markdown(f"**{T('apply_map_header')}**")
+            cm1, cm2, cm3 = st.columns([2, 2, 1])
+            with cm1:
+                src_origin = st.selectbox(
+                    T("apply_map_from"), origins, key="map_from_origin",
+                )
+            with cm2:
+                all_label = T("apply_map_all")
+                dst_choices = [all_label] + [o for o in origins if o != src_origin]
+                dst_pick = st.selectbox(T("apply_map_to"), dst_choices, key="map_to_origin")
+            with cm3:
+                st.write("")
+                st.write("")
+                if st.button(T("apply_map_btn"), use_container_width=True, key="btn_map"):
+                    if dst_pick == all_label:
+                        dst_origins = [o for o in origins if o != src_origin]
+                    else:
+                        dst_origins = [dst_pick]
+                    n = _copy_assignment_by_name(
+                        src_origin, dst_origins, ids_by_origin,
+                    )
+                    st.success(T("apply_map_done", n=n))
+                    st.rerun()
 
-        # --- Shared subgroups: editable table ----------------------------
-        with cset2:
-            st.markdown(f"**{T('shared_subs_header')}**")
-            st.caption(T("add_row_hint"))
-            _shared_subgroup_editor(subgroups, samples)
-
-        # --- Per-group subgroups (optional) ------------------------------
-        st.markdown(f"**{T('pergroup_header')}**")
-        st.caption(T("pergroup_help"))
-        pg_group = st.selectbox(
-            T("pick_group"), st.session_state["group_defs"] or ["—"],
-            key="pergroup_pick",
-        )
-        if pg_group and pg_group != "—":
-            _pergroup_subgroup_editor(pg_group)
-
-    # Group options must always include every group actually in use, plus a
-    # safe fallback, so the dropdown can display current assignments.
+    # Group options: defined groups (common + per-folder) + any in use.
     used_groups = {groups.get(sid, "ungrouped") for sid in samples}
+    group_defs_all = list(st.session_state["group_defs"])
+    for _gl in st.session_state["group_defs_by_origin"].values():
+        group_defs_all += _gl
     group_options = list(dict.fromkeys(
-        st.session_state["group_defs"] + sorted(used_groups) + ["ungrouped"]
+        group_defs_all + sorted(used_groups) + ["ungrouped"]
     ))
 
     def _subgroups_for(group: str) -> list[str]:
@@ -481,10 +570,12 @@ def _tab_load() -> None:
         merged = list(dict.fromkeys(st.session_state["subgroup_opts"] + own))
         return merged
 
-    # Table column needs every valid value selectable (union across all groups),
-    # plus any subgroup already assigned to a sample, so current values show.
+    # Subgroup options: every defined (shared + per-group + per-folder) plus any
+    # already assigned, so the table dropdown can show current values.
     all_sub_defs = list(st.session_state["subgroup_opts"])
     for _subs in st.session_state["subgroup_by_group"].values():
+        all_sub_defs += _subs
+    for _subs in st.session_state["subgroup_opts_by_origin"].values():
         all_sub_defs += _subs
     all_sub_defs += [subgroups.get(sid, "") for sid in samples]
     sub_options = [""] + [s for s in dict.fromkeys(all_sub_defs) if s]
@@ -492,9 +583,13 @@ def _tab_load() -> None:
     st.markdown(f"#### {T('samples_header')}")
 
     # --- search + display options ---------------------------------------
-    opt1, opt2, opt3 = st.columns([3, 2, 2])
+    opt1, opt4, opt2, opt3 = st.columns([3, 2, 1.5, 1.5])
     with opt1:
         query = st.text_input(T("search_label"), key="load_search").strip().lower()
+    with opt4:
+        all_label = T("bulk_target_all")
+        target_choices = [all_label] + origins
+        target_pick = st.selectbox(T("bulk_target"), target_choices, key="bulk_target_sel")
     with opt2:
         st.session_state["show_folder"] = st.checkbox(
             T("show_folder"), value=st.session_state["show_folder"],
@@ -504,6 +599,7 @@ def _tab_load() -> None:
             T("group_by_origin"), value=True, key="group_by_origin",
         )
     show_folder = st.session_state["show_folder"]
+    target_origin = None if target_pick == all_label else target_pick
 
     # Filtered list of (sample_id, Sample). Empty query shows everything.
     def _matches(sid: str, s: Sample) -> bool:
@@ -522,9 +618,14 @@ def _tab_load() -> None:
 
     st.caption(T("shown_count", v=len(visible), t=len(samples)))
 
-    # --- bulk assignment for all shown samples --------------------------
-    # A dropdown with its own apply button on each axis, so the user picks a
-    # Group (or Subgroup) and clicks the button right beside it.
+    # Bulk operations act on the shown samples, optionally narrowed to one
+    # folder chosen above (Target).
+    bulk_targets = [
+        (sid, s) for sid, s in visible
+        if target_origin is None or (s.origin or "—") == target_origin
+    ]
+
+    # --- bulk assignment: a dropdown + its own apply button per axis ----
     st.markdown(f"**{T('bulk_header')}**")
     bulk1, bulk2, bulk3, bulk4 = st.columns([2, 1.4, 2, 1.4])
     with bulk1:
@@ -533,10 +634,10 @@ def _tab_load() -> None:
         st.write("")
         st.write("")
         if st.button(T("set_group"), use_container_width=True, key="btn_set_group"):
-            for sid, _s in visible:
+            for sid, _s in bulk_targets:
                 groups[sid] = bulk_group
                 samples[sid].group = bulk_group
-            st.success(T("bulk_group_done", n=len(visible)))
+            st.success(T("bulk_group_done", n=len(bulk_targets)))
             st.rerun()
     with bulk3:
         bulk_sub = st.selectbox(
@@ -546,10 +647,10 @@ def _tab_load() -> None:
         st.write("")
         st.write("")
         if st.button(T("set_sub"), use_container_width=True, key="btn_set_sub"):
-            for sid, _s in visible:
+            for sid, _s in bulk_targets:
                 subgroups[sid] = bulk_sub
                 samples[sid].subgroup = bulk_sub or None
-            st.success(T("bulk_sub_done", n=len(visible)))
+            st.success(T("bulk_sub_done", n=len(bulk_targets)))
             st.rerun()
 
     # --- editable table(s): one flat table, or one per origin -----------

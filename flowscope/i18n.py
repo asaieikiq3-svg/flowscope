@@ -89,6 +89,24 @@ STRINGS: dict[str, dict[str, str]] = {
     "group_by_origin": {"EN": "Group samples by source", "JA": "読み込み元ごとに分けて表示"},
     "origin_section": {"EN": "📁 {origin} ({n})", "JA": "📁 {origin}（{n}件）"},
     "no_match": {"EN": "No samples match the filter.", "JA": "検索条件に一致するサンプルがありません。"},
+    "scope_label": {"EN": "Group/subgroup names are", "JA": "グループ／サブグループ名の管理"},
+    "scope_common": {"EN": "shared across folders", "JA": "全フォルダ共通"},
+    "scope_perfolder": {"EN": "edited per folder", "JA": "フォルダごとに編集"},
+    "scope_help": {
+        "EN": "Either way, samples with the same group name are treated as one group downstream (Statistics, Overlay).",
+        "JA": "どちらのモードでも、同じグループ名のサンプルは下流（統計・オーバーレイ）では 1 つのグループとして扱われます。",
+    },
+    "perfolder_groups_for": {"EN": "Groups for 📁 {origin}", "JA": "📁 {origin} のグループ"},
+    "perfolder_subs_for": {"EN": "Subgroups for 📁 {origin}", "JA": "📁 {origin} のサブグループ"},
+    "apply_map_header": {"EN": "Copy group assignment to other folders (by sample name)", "JA": "グループ割り当てを他フォルダへコピー（サンプル名で対応付け）"},
+    "apply_map_from": {"EN": "Copy from folder", "JA": "コピー元フォルダ"},
+    "apply_map_to": {"EN": "to folder(s)", "JA": "コピー先フォルダ"},
+    "apply_map_all": {"EN": "All other folders", "JA": "他のすべてのフォルダ"},
+    "apply_map_btn": {"EN": "Copy assignment", "JA": "割り当てをコピー"},
+    "apply_map_done": {"EN": "Copied group/subgroup to {n} matching sample(s).", "JA": "{n} 件の同名サンプルにグループ／サブグループをコピーしました。"},
+    "bulk_target": {"EN": "Target", "JA": "対象"},
+    "bulk_target_all": {"EN": "All shown", "JA": "表示中すべて"},
+    "bulk_target_folder": {"EN": "Folder: {origin}", "JA": "フォルダ: {origin}"},
 }
 
 
