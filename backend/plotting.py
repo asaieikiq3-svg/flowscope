@@ -26,22 +26,49 @@ def _transformed(sample: Sample, channel: str, transform: str) -> np.ndarray:
     return apply_transform(sample.values(channel), transform, **params)
 
 
+def parent_mask(sample: Sample, parent_gates: list) -> np.ndarray:
+    """Boolean mask of events inside ALL parent gates (gating-tree ancestors).
+
+    Each parent gate is a dict: {x, y, transform, vertices:[[x,y],...]}. Gates
+    are evaluated in the transformed display space of their own x/y channels and
+    AND-ed together, so the result is the events common to every ancestor.
+    """
+    from flowscope.analysis.gating import PolygonGate
+
+    n = sample.n_events
+    mask = np.ones(n, dtype=bool)
+    for g in parent_gates or []:
+        gx = _transformed(sample, g["x"], g.get("transform", "logicle"))
+        gy = _transformed(sample, g["y"], g.get("transform", "logicle"))
+        verts = [(float(a), float(b)) for a, b in g["vertices"]]
+        if len(verts) < 3:
+            continue
+        poly = PolygonGate(x_channel=g["x"], y_channel=g["y"], name="parent", vertices=verts)
+        mask &= poly.contains(gx, gy)
+    return mask
+
+
 def density(
     sample: Sample,
     x_channel: str,
     y_channel: str,
     transform: str = "logicle",
     bins: int = 256,
+    mask: np.ndarray | None = None,
 ) -> dict:
     """2-D density grid for a dot/density plot.
 
     Returns a dict with the bin edges, a counts grid (row-major, y by x), and
     the data extent — enough for the frontend to draw a heatmap with axes. The
     grid is kept modest (``bins`` per axis) so the payload stays small.
+
+    ``mask`` restricts to a subpopulation (e.g. events inside parent gates).
     """
     x = _transformed(sample, x_channel, transform)
     y = _transformed(sample, y_channel, transform)
     finite = np.isfinite(x) & np.isfinite(y)
+    if mask is not None:
+        finite &= mask
     x, y = x[finite], y[finite]
     if x.size == 0:
         return {
@@ -67,10 +94,14 @@ def histogram1d(
     channel: str,
     transform: str = "logicle",
     bins: int = 256,
+    mask: np.ndarray | None = None,
 ) -> dict:
-    """1-D histogram for a single channel."""
+    """1-D histogram for a single channel (optionally restricted by ``mask``)."""
     v = _transformed(sample, channel, transform)
-    v = v[np.isfinite(v)]
+    finite = np.isfinite(v)
+    if mask is not None:
+        finite &= mask
+    v = v[finite]
     if v.size == 0:
         return {"edges": [], "counts": [], "x_min": 0, "x_max": 1, "n": 0}
     counts, edges = np.histogram(v, bins=bins)

@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import { api, type DensityData, type GateStats, type PlotData, type SampleMeta } from "./api";
+import {
+  api,
+  type DensityData,
+  type GateStats,
+  type ParentGate,
+  type PlotData,
+  type SampleMeta,
+} from "./api";
 import { ChannelPicker } from "./ChannelPicker";
 import { PlotCanvas } from "./PlotCanvas";
 import { DensityGatePlot, type Pt } from "./DensityGatePlot";
@@ -11,6 +18,8 @@ export interface PlotSpec {
   x: string | null;
   y: string | null;
   transform: string;
+  parentGates: ParentGate[]; // ancestor chain (gating tree); [] at top level
+  depth: number;             // 0 at top level, 1 for a child, etc.
 }
 
 // One plot: controls, server-computed data, canvas, and (for density) a polygon
@@ -21,12 +30,14 @@ export function PlotCard({
   transforms,
   onChange,
   onDelete,
+  onCreateChild,
 }: {
   spec: PlotSpec;
   samples: SampleMeta[];
   transforms: string[];
   onChange: (patch: Partial<PlotSpec>) => void;
   onDelete: () => void;
+  onCreateChild: (parentGate: ParentGate) => void;
 }) {
   const [data, setData] = useState<PlotData | null>(null);
   const [err, setErr] = useState("");
@@ -48,14 +59,17 @@ export function PlotCard({
     setBusy(true);
     setErr("");
     api
-      .plot({ sample_id: sampleId, kind, x, y: y ?? undefined, transform, bins: 256 })
+      .plot({
+        sample_id: sampleId, kind, x, y: y ?? undefined, transform, bins: 256,
+        parent_gates: spec.parentGates,
+      })
       .then((d) => alive && setData(d))
       .catch((e) => alive && setErr((e as Error).message))
       .finally(() => alive && setBusy(false));
     return () => {
       alive = false;
     };
-  }, [sampleId, kind, x, y, transform]);
+  }, [sampleId, kind, x, y, transform, spec.parentGates]);
 
   // Reset the gate if the plot's data source changes.
   useEffect(() => {
@@ -82,12 +96,13 @@ export function PlotCard({
           y,
           transform,
           vertices: polygon.map((p) => [p.x, p.y]),
+          parent_gates: spec.parentGates,
         })
         .then(setStats)
         .catch((e) => setErr((e as Error).message));
     }, 150);
     return () => clearTimeout(handle);
-  }, [closed, polygon, sampleId, x, y, transform]);
+  }, [closed, polygon, sampleId, x, y, transform, spec.parentGates]);
 
   const sample = samples.find((s) => s.id === sampleId);
 
@@ -96,6 +111,7 @@ export function PlotCard({
       <div className="plot-card-header">
         <span className="drag-handle" title="Drag to reorder">⠿</span>
         <span className="plot-card-title">
+          {spec.depth > 0 && <span className="depth-badge" title="Child gate">↳{spec.depth}</span>}
           {kind === "density" ? "Density" : "Histogram"}
           {sample ? ` · ${sample.name}` : ""}
         </span>
@@ -184,6 +200,20 @@ export function PlotCard({
             <div className="gate-stat-line">
               <b>{stats.n_in.toLocaleString()}</b> / {stats.n_parent.toLocaleString()} events
               (<b>{stats.percent.toFixed(2)}%</b> of parent)
+              {" "}
+              <button
+                className="link-btn"
+                title="Open a new plot gated on this population"
+                onClick={() =>
+                  x && y &&
+                  onCreateChild({
+                    x, y, transform,
+                    vertices: polygon.map((p) => [p.x, p.y]),
+                  })
+                }
+              >
+                ↳ create child plot
+              </button>
             </div>
             <table className="gate-stat-table">
               <thead>

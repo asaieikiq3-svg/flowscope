@@ -29,8 +29,32 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
         x: null,
         y: null,
         transform: "logicle",
+        parentGates: [],
+        depth: 0,
       },
     ]);
+  }
+
+  // Create a child plot gated on a parent plot's gate (the gating tree).
+  function addChild(parent: PlotSpec, gate: PlotSpec["parentGates"][number]) {
+    const pid = seq + 1;
+    setSeq(pid);
+    const child: PlotSpec = {
+      pid,
+      sampleId: parent.sampleId,
+      kind: "density",
+      x: null,
+      y: null,
+      transform: parent.transform,
+      parentGates: [...parent.parentGates, gate],
+      depth: parent.depth + 1,
+    };
+    setSpecs((prev) => {
+      const idx = prev.findIndex((s) => s.pid === parent.pid);
+      const next = [...prev];
+      next.splice(idx + 1, 0, child); // insert right after the parent
+      return next;
+    });
   }
 
   function update(pid: number, patch: Partial<PlotSpec>) {
@@ -102,6 +126,7 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
                 transforms={transforms}
                 onChange={(patch) => update(spec.pid, patch)}
                 onDelete={() => remove(spec.pid)}
+                onCreateChild={(gate) => addChild(spec, gate)}
               />
             </div>
           ))}

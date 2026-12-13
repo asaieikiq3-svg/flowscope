@@ -200,3 +200,14 @@ button.seg.active {
   border-bottom: 1px solid var(--border);
 }
 .gate-stat-table th { color: var(--muted); font-weight: normal; }
+
+/* Gating tree (M3-b) */
+.depth-badge {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: white;
+  font-size: 11px;
+}
