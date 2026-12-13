@@ -331,6 +331,7 @@ def _render_sample_table(
         {
             "_id": sid,
             T("col_sample"): s.name,
+            T("col_origin"): s.origin or "",
             T("col_folder"): s.source_folder or "",
             T("col_events"): s.n_events,
             T("col_group"): groups.get(sid, "ungrouped"),
@@ -342,9 +343,15 @@ def _render_sample_table(
         pd.DataFrame(rows),
         hide_index=True,
         use_container_width=True,
-        disabled=["_id", T("col_sample"), T("col_folder"), T("col_events")],
+        disabled=[
+            "_id", T("col_sample"), T("col_origin"), T("col_folder"), T("col_events"),
+        ],
         column_config={
             "_id": None,
+            T("col_origin"): st.column_config.TextColumn(
+                T("col_origin"),
+                help="Source the sample was loaded from (folder or .atx file).",
+            ),
             T("col_group"): st.column_config.SelectboxColumn(
                 T("col_group"), options=group_options, required=True,
             ),
