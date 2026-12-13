@@ -19,6 +19,7 @@ from typing import Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from flowscope.channels import group_by_detector
@@ -134,6 +135,21 @@ class ChannelStat(BaseModel):
     label: str
     median: float
     geo_mean: float
+
+
+class ExportRequest(BaseModel):
+    sample_id: str
+    kind: str = "density"
+    x: str
+    y: Optional[str] = None
+    transform: str = "logicle"
+    compensate: bool = True
+    parent_gates: list[GateSpec] = []
+    gate: Optional[GateSpec] = None        # draw this gate outline, if given
+    fmt: str = "pdf"                        # pdf|svg|png|tiff
+    dpi: int = 600
+    show_axis_labels: bool = True
+    show_count: bool = True
 
 
 class GateStatsResponse(BaseModel):
@@ -295,4 +311,51 @@ def gate_stats(req: GateStatsRequest) -> GateStatsResponse:
             )
     return GateStatsResponse(
         n_in=n_in, n_parent=n_parent, percent=percent, channel_stats=channel_stats,
+    )
+
+
+_MIME = {
+    "pdf": "application/pdf",
+    "svg": "image/svg+xml",
+    "png": "image/png",
+    "tiff": "image/tiff",
+}
+
+
+@app.post("/api/export")
+def export(req: ExportRequest) -> Response:
+    """Render a Nature-styled figure and return it as a downloadable file."""
+    from .export import export_figure
+
+    s = STORE.samples.get(req.sample_id)
+    if s is None:
+        raise HTTPException(status_code=404, detail="sample not found")
+    if req.compensate:
+        s = auto_compensate(s)
+    if req.x not in s.channel_names:
+        raise HTTPException(status_code=400, detail=f"unknown channel {req.x!r}")
+    if req.kind != "histogram" and (not req.y or req.y not in s.channel_names):
+        raise HTTPException(status_code=400, detail="density needs a valid y channel")
+    if req.fmt not in _MIME:
+        raise HTTPException(status_code=400, detail=f"unsupported format {req.fmt!r}")
+
+    data = export_figure(
+        sample=s,
+        kind=req.kind,
+        x=req.x,
+        y=req.y,
+        transform=req.transform,
+        parent_gates=[g.model_dump() for g in req.parent_gates],
+        gate=req.gate.model_dump() if req.gate else None,
+        fmt=req.fmt,
+        dpi=req.dpi,
+        x_label=STORE.channel_label(req.x),
+        y_label=STORE.channel_label(req.y) if req.y else "",
+        show_axis_labels=req.show_axis_labels,
+        show_count=req.show_count,
+    )
+    return Response(
+        content=data,
+        media_type=_MIME[req.fmt],
+        headers={"Content-Disposition": f'attachment; filename="flowscope_plot.{req.fmt}"'},
     )

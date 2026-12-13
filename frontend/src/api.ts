@@ -140,6 +140,37 @@ export const api = {
       })
     );
   },
+
+  // Request a Nature-styled figure; returns a Blob to download.
+  async exportFigure(req: {
+    sample_id: string;
+    kind: "density" | "histogram";
+    x: string;
+    y?: string;
+    transform: string;
+    parent_gates?: BackendGate[];
+    gate?: BackendGate;
+    fmt: string;
+    dpi?: number;
+    show_axis_labels?: boolean;
+    show_count?: boolean;
+  }): Promise<Blob> {
+    const res = await fetch("/api/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    });
+    if (!res.ok) {
+      let detail = res.statusText;
+      try {
+        detail = (await res.json()).detail ?? detail;
+      } catch {
+        /* ignore */
+      }
+      throw new Error(detail);
+    }
+    return res.blob();
+  },
 };
 
 export interface ChannelStat {

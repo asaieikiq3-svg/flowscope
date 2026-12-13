@@ -268,6 +268,14 @@ export function PlotCard({
 
         {data && <p className="muted">{data.n.toLocaleString()} events</p>}
 
+        {data && x && (kind === "histogram" || y) && (
+          <ExportControls
+            spec={spec}
+            parentGates={parentChain}
+            ownGate={ownGate}
+          />
+        )}
+
         {completed && stats && (
           <div className="gate-stats">
             {ownGate && (
@@ -280,6 +288,7 @@ export function PlotCard({
                 />
               </div>
             )}
+            {/* stats body continues below */}
             <div className="gate-stat-line">
               <b>{stats.n_in.toLocaleString()}</b> / {stats.n_parent.toLocaleString()} events
               (<b>{stats.percent.toFixed(2)}%</b> of parent)
@@ -305,6 +314,95 @@ export function PlotCard({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+
+// Nature-quality export for one plot: pick format, toggle axis labels / count,
+// optionally include the drawn gate outline, then download.
+function ExportControls({
+  spec,
+  parentGates,
+  ownGate,
+}: {
+  spec: PlotSpec;
+  parentGates: Record<string, unknown>[];
+  ownGate?: Gate;
+}) {
+  const [open, setOpen] = useState(false);
+  const [fmt, setFmt] = useState("pdf");
+  const [axisLabels, setAxisLabels] = useState(true);
+  const [count, setCount] = useState(true);
+  const [withGate, setWithGate] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  async function download() {
+    if (!spec.x) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const blob = await api.exportFigure({
+        sample_id: spec.sampleId,
+        kind: spec.kind,
+        x: spec.x,
+        y: spec.y ?? undefined,
+        transform: spec.transform,
+        parent_gates: parentGates,
+        gate: withGate && ownGate ? toBackendGate(ownGate) : undefined,
+        fmt,
+        show_axis_labels: axisLabels,
+        show_count: count,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `flowscope_plot.${fmt}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="export-controls">
+      <button className="link-btn" onClick={() => setOpen(!open)}>
+        {open ? "▾" : "▸"} Export figure (Nature style)
+      </button>
+      {open && (
+        <div className="export-body">
+          <div className="export-row">
+            <label className="muted">Format</label>
+            <select value={fmt} onChange={(e) => setFmt(e.target.value)}>
+              {["pdf", "svg", "png", "tiff"].map((f) => (
+                <option key={f} value={f}>{f.toUpperCase()}</option>
+              ))}
+            </select>
+          </div>
+          <label className="export-check">
+            <input type="checkbox" checked={axisLabels} onChange={(e) => setAxisLabels(e.target.checked)} />
+            Axis labels
+          </label>
+          <label className="export-check">
+            <input type="checkbox" checked={count} onChange={(e) => setCount(e.target.checked)} />
+            Count / colorbar label
+          </label>
+          {ownGate && (
+            <label className="export-check">
+              <input type="checkbox" checked={withGate} onChange={(e) => setWithGate(e.target.checked)} />
+              Draw gate outline
+            </label>
+          )}
+          <button className="seg" onClick={download} disabled={busy}>
+            {busy ? "Rendering…" : "⬇ Download"}
+          </button>
+          {err && <div className="banner error">Error: {err}</div>}
+        </div>
+      )}
     </div>
   );
 }
