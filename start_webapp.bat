@@ -34,12 +34,16 @@ REM --- Frontend dev server in its own window (leave it open, do not touch) ---
 echo [FlowScope] Starting frontend    -> window "FlowScope Web"  (http://localhost:5173)
 start "FlowScope Web" cmd /k "cd /d "%ROOT%frontend" && npm run dev"
 
-REM --- Open the browser once Vite has had a few seconds to come up ---
-start "" cmd /c "timeout /t 6 >nul && start http://localhost:5173"
+REM --- Wait for Vite to come up, then open the browser from THIS window ---
+REM (A plain timeout + start here is more reliable than a nested cmd /c.)
+echo [FlowScope] Waiting for the frontend to start, then opening the browser...
+timeout /t 8 >nul
+start "" "http://localhost:5173"
 
 echo.
 echo [FlowScope] Two windows have opened: "FlowScope API" and "FlowScope Web".
 echo [FlowScope] Keep BOTH open while using the app; do not press Ctrl+C in them.
+echo [FlowScope] If the browser did not open, go to  http://localhost:5173  manually.
 echo [FlowScope] To stop the app, simply close those two windows.
 echo [FlowScope] You can close THIS window now.
 echo.
