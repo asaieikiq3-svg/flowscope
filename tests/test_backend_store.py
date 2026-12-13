@@ -35,3 +35,25 @@ def test_channel_label_scatter_is_raw():
     # No marker/fluor -> return the raw channel name unchanged.
     assert s.channel_label("FSC-A") == "FSC-A"
     assert s.channel_label("SSC-W") == "SSC-W"
+
+
+def test_load_key_is_group_independent():
+    import numpy as np
+
+    from backend.store import Store
+    from flowscope.io.sample import Channel, Sample
+
+    sample = Sample(
+        name="Control",
+        data=np.zeros((1, 1)),
+        channels=[Channel(0, "BL1-A", None, 1.0)],
+        source_path="C:/x/exp.atx",
+    )
+    sample.group = "0h"
+    k1 = Store._load_key(sample, "exp", 0)
+    # Editing the group must NOT change the key (that was the 404 bug).
+    sample.group = "renamed"
+    k2 = Store._load_key(sample, "exp", 0)
+    assert k1 == k2
+    # Same name, different ordinal -> different key (disambiguates Control x3).
+    assert Store._load_key(sample, "exp", 1) != k1

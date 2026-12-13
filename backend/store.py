@@ -25,15 +25,20 @@ class Store:
     loaded_paths: list[str] = field(default_factory=list)
     marker_names: dict[str, str] = field(default_factory=dict)      # detector -> marker
     fluor_names: dict[str, str] = field(default_factory=dict)       # detector -> fluor
+    # Maps an immutable load key -> assigned id, so re-loading the same file
+    # returns the SAME id and does not create duplicates.
+    _key_to_id: dict[str, str] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
-    # -- ids -------------------------------------------------------------
-
     @staticmethod
-    def make_id(sample: Sample, origin: str) -> str:
+    def _load_key(sample: Sample, origin: str, ordinal: int) -> str:
+        """An immutable key identifying this sample across reloads.
+
+        Uses source path + origin + name + its ordinal within the load. Does NOT
+        use the (mutable) group, so editing a group never changes a sample's id.
+        """
         src = sample.source_path or ""
-        bucket = sample.group or origin or sample.source_folder or ""
-        return f"{src}::{origin}::{bucket}::{sample.name}"
+        return f"{src}::{origin}::{sample.name}::#{ordinal}"
 
     # -- loading ---------------------------------------------------------
 
@@ -64,23 +69,28 @@ class Store:
         ids: list[str] = []
         if p.lower().endswith(".atx"):
             atx_name = os.path.splitext(os.path.basename(p))[0]
-            for s in load_atx(p):
-                ids.append(self._store(s, origin=atx_name))
+            for i, s in enumerate(load_atx(p)):
+                ids.append(self._store(s, origin=atx_name, ordinal=i))
         else:
             s = load_fcs(p)
             fld = folder or os.path.basename(os.path.dirname(p)) or "data"
-            ids.append(self._store(s, origin=fld))
+            ids.append(self._store(s, origin=fld, ordinal=0))
         return ids
 
-    def _store(self, sample: Sample, origin: str) -> str:
+    def _store(self, sample: Sample, origin: str, ordinal: int) -> str:
         if sample.source_folder is None:
             sample.source_folder = origin
         sample.origin = origin
         if not sample.group:
             sample.group = sample.source_folder or origin or "ungrouped"
-        sid = self.make_id(sample, origin)
-        if sid in self.samples:
-            return sid
+        # Stable id: reuse the id already assigned to this immutable load key so
+        # a reload does not duplicate, and group edits never change the id.
+        key = self._load_key(sample, origin, ordinal)
+        existing = self._key_to_id.get(key)
+        if existing is not None and existing in self.samples:
+            return existing
+        sid = key  # the key itself is a fine, stable id
+        self._key_to_id[key] = sid
         sample.sample_id = sid
         self.samples[sid] = sample
         # Auto-extract marker + fluorophore from each detector's label.
