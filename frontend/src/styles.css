@@ -458,3 +458,21 @@ button.chip { cursor: pointer; }
 button.chip.dragging { outline: 1px dashed #ffd166; }
 .dp-sig { fill: #ffd166; font: 600 10px Arial, sans-serif; }
 .dp-ns { fill: #9aa3b2; font: 10px Arial, sans-serif; }
+
+/* Drag & drop loading */
+.drop-overlay {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(15, 17, 21, 0.85);
+  border: 3px dashed var(--accent);
+  font-size: 18px; text-align: center; line-height: 1.6;
+  pointer-events: none;
+}
+
+/* Gate manager */
+.gate-manager { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.gate-manager .spacer { flex: 1; }
+.plot-no { margin-right: 6px; color: var(--muted); font-weight: normal; }
+
+/* Stats: dim a result that is being recomputed */
+.stats-result.stale { opacity: 0.45; }

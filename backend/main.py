@@ -23,13 +23,12 @@ import os
 import string
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 
 from flowscope.channels import group_by_detector
-from flowscope.analysis.compensation import auto_compensate
 from flowscope.analysis.statistics import geometric_mfi, median_fluorescence
 from .gates import gate_mask, parent_mask
 from .plotting import TRANSFORM_DEFAULTS, density, histogram1d
@@ -222,6 +221,27 @@ def load_many(req: LoadManyRequest) -> LoadManyResponse:
     return LoadManyResponse(loaded=ids, count=len(ids), errors=errors)
 
 
+@app.post("/api/upload", response_model=LoadResponse)
+async def upload(request: Request, path: str) -> LoadResponse:
+    """Drag & drop: the browser sends one file as the raw request body.
+
+    ``path`` is the file's path relative to what was dropped (e.g.
+    ``exp/2h/s1.fcs``); its parent folder name becomes the origin. Raw bodies
+    avoid an extra multipart dependency.
+    """
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=400, detail="empty file")
+    parts = [p for p in path.replace("\\", "/").split("/") if p]
+    folder = parts[-2] if len(parts) >= 2 else "dropped"
+    try:
+        saved = STORE.save_upload(path, data)
+        ids = STORE.load_upload(saved, folder)
+    except (ValueError, OSError) as e:
+        raise HTTPException(status_code=400, detail=f"{path}: {e}") from e
+    return LoadResponse(loaded=ids, count=len(ids))
+
+
 class FsEntry(BaseModel):
     name: str
     path: str
@@ -411,11 +431,9 @@ def _finite(v: Optional[float]) -> Optional[float]:
 
 @app.post("/api/plot")
 def plot(req: PlotRequest) -> dict:
-    s = STORE.samples.get(req.sample_id)
+    s = STORE.get(req.sample_id, req.compensate)   # cached compensation
     if s is None:
         raise HTTPException(status_code=404, detail="sample not found")
-    if req.compensate:
-        s = auto_compensate(s)
 
     if req.x not in s.channel_names:
         raise HTTPException(status_code=400, detail=f"unknown channel {req.x!r}")
@@ -457,11 +475,9 @@ def plot(req: PlotRequest) -> dict:
 
 @app.post("/api/gate/stats", response_model=GateStatsResponse)
 def gate_stats(req: GateStatsRequest) -> GateStatsResponse:
-    s = STORE.samples.get(req.sample_id)
+    s = STORE.get(req.sample_id, req.compensate)   # cached compensation
     if s is None:
         raise HTTPException(status_code=404, detail="sample not found")
-    if req.compensate:
-        s = auto_compensate(s)
 
     g = req.gate
     channels = [g.x] + ([g.y] if g.y else [])
@@ -557,7 +573,7 @@ def _group_stats(req: GroupStatsRequest) -> dict:
             rows.append({"sample_id": sid, "name": s.name, "group": key,
                          "error": f"missing channel {missing[0]}"})
             continue
-        r = sample_row(s, chain, req.channel, req.compensate)
+        r = sample_row(STORE.get(sid, req.compensate), chain, req.channel)
         r.update({"sample_id": sid, "name": s.name, "group": key, "value": r[req.metric]})
         rows.append(r)
         if key not in order:
@@ -641,11 +657,9 @@ def export(req: ExportRequest) -> Response:
     """Render a Nature-styled figure and return it as a downloadable file."""
     from .export import export_figure
 
-    s = STORE.samples.get(req.sample_id)
+    s = STORE.get(req.sample_id, req.compensate)   # cached compensation
     if s is None:
         raise HTTPException(status_code=404, detail="sample not found")
-    if req.compensate:
-        s = auto_compensate(s)
     if req.x not in s.channel_names:
         raise HTTPException(status_code=400, detail=f"unknown channel {req.x!r}")
     if req.kind != "histogram" and (not req.y or req.y not in s.channel_names):

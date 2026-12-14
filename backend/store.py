@@ -28,6 +28,7 @@ class Store:
     # Maps an immutable load key -> assigned id, so re-loading the same file
     # returns the SAME id and does not create duplicates.
     _key_to_id: dict[str, str] = field(default_factory=dict)
+    _comp_cache: dict[str, Sample] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     @staticmethod
@@ -132,6 +133,51 @@ class Store:
             self.fluor_names[det] = fluor
             self.marker_names.setdefault(det, marker)
         return sid
+
+    # -- uploads (drag & drop) -------------------------------------------
+
+    def save_upload(self, rel_path: str, data: bytes) -> str:
+        """Save a dropped file under ~/FlowScope_uploads/<rel_path> and return
+        the saved path. The browser never exposes the real local path, so a
+        dropped file is copied here; dropping it again overwrites the same
+        copy (same path -> same sample id, no duplicates)."""
+        parts = [p for p in rel_path.replace("\\", "/").split("/") if p not in ("", ".", "..")]
+        if not parts or not parts[-1].lower().endswith((".fcs", ".atx")):
+            raise ValueError(f"not an .fcs/.atx file: {rel_path}")
+        root = os.path.join(os.path.expanduser("~"), "FlowScope_uploads")
+        dest = os.path.join(root, *parts)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "wb") as fh:
+            fh.write(data)
+        return dest
+
+    def load_upload(self, saved_path: str, folder: str) -> list[str]:
+        """Load one saved upload with ``folder`` (the dropped folder name) as origin."""
+        with self._lock:
+            try:
+                return self._load_one(saved_path, folder or "dropped")
+            except AtxFormatError as e:
+                raise ValueError(str(e)) from e
+
+    # -- compensation cache ------------------------------------------------
+
+    def get(self, sid: str, compensate: bool = True) -> Optional[Sample]:
+        """Sample by id, compensated with its embedded spillover if asked.
+
+        Compensation is cached per sample: group statistics gate every sample on
+        each request, and recompensating them all every time was slow enough
+        for results to lag behind gate edits.
+        """
+        s = self.samples.get(sid)
+        if s is None or not compensate:
+            return s
+        c = self._comp_cache.get(sid)
+        if c is None:
+            from flowscope.analysis.compensation import auto_compensate
+
+            c = auto_compensate(s)
+            self._comp_cache[sid] = c
+        return c
 
     # -- queries ---------------------------------------------------------
 

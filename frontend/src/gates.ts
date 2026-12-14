@@ -85,3 +85,34 @@ export function isAncestorOrSelf(
   }
   return false;
 }
+
+// Only the shape fields of a gate (drops id/name/sampleId/parentId), so a
+// stale copy held by a plot can never overwrite e.g. a renamed gate's name.
+export function toShape(g: GateShape | Gate): GateShape {
+  const { id: _i, name: _n, sampleId: _s, parentId: _p, ...shape } = g as Gate;
+  void _i; void _n; void _s; void _p;
+  return shape;
+}
+
+// Depth-first gate tree order: roots first, children under their parent.
+export function treeOrder(gates: Gate[]): { gate: Gate; depth: number }[] {
+  const ids = new Set(gates.map((g) => g.id));
+  const kids = new Map<string | null, Gate[]>();
+  for (const g of gates) {
+    const p = g.parentId && ids.has(g.parentId) ? g.parentId : null;
+    if (!kids.has(p)) kids.set(p, []);
+    kids.get(p)!.push(g);
+  }
+  const out: { gate: Gate; depth: number }[] = [];
+  const seen = new Set<string>();
+  const visit = (p: string | null, depth: number) => {
+    for (const g of kids.get(p) ?? []) {
+      if (seen.has(g.id)) continue;
+      seen.add(g.id);
+      out.push({ gate: g, depth });
+      visit(g.id, depth + 1);
+    }
+  };
+  visit(null, 0);
+  return out;
+}

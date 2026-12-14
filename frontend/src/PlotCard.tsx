@@ -21,6 +21,7 @@ import {
   isAncestorOrSelf,
   resolveChain,
   toBackendGate,
+  toShape,
 } from "./gates";
 
 export interface PlotSpec {
@@ -82,8 +83,10 @@ export function PlotCard({
   onCreateChild,
   headerDragProps,
   rev = 0,
+  plotNo,
 }: {
   spec: PlotSpec;
+  plotNo?: number;   // position in the grid, shown as "#N" (used by the gate list)
   rev?: number;   // bumped when labels change (marker rename) to refetch
   samples: SampleMeta[];
   gates: Gate[];
@@ -171,10 +174,26 @@ export function PlotCard({
   // recomputed by the stats effect below instead.
   // Switching SAMPLE keeps the gate (FlowJo-style: the same gate is applied to
   // every sample) and the stats effect recomputes it for the new sample.
+  //
+  // The gate shown on the plot always mirrors the gate registry: if this plot
+  // owns a gate drawn on the current axes it is shown (and editable); if the
+  // axes differ, or the gate was deleted, the plot shows no gate. So the plot
+  // can never silently disagree with what statistics / child plots use.
   useEffect(() => {
-    resetGate();
+    const g = gates.find((gg) => gg.id === spec.ownGateId);
+    const matches =
+      !!g &&
+      g.x === x &&
+      g.transform === transform &&
+      (kind === "histogram" ? g.kind === "range" : g.kind !== "range" && g.y === y);
+    if (g && matches) {
+      setShape(toShape(g));
+      setCompleted(true);
+    } else {
+      resetGate();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [x, y, transform, kind]);
+  }, [x, y, transform, kind, spec.ownGateId]);
 
   function resetGate() {
     setShape(null);
@@ -220,6 +239,7 @@ export function PlotCard({
       <div className="plot-card-header" title="Drag the header to reorder" {...headerDragProps}>
         <span className="drag-handle">⠿</span>
         <span className="plot-card-title">
+          {plotNo ? <span className="plot-no">#{plotNo}</span> : null}
           {kind === "density" ? "Density" : "Histogram"}
           {sample ? ` · ${sample.name}` : ""}
           {parentGateId && (

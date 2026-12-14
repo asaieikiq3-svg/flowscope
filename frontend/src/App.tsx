@@ -3,6 +3,7 @@ import { api, type SampleMeta } from "./api";
 import { SampleTree } from "./SampleTree";
 import { SampleManager } from "./SampleManager";
 import { FolderBrowser } from "./FolderBrowser";
+import { collectDropped, uploadFile } from "./dropload";
 import { PlotPanel } from "./PlotPanel";
 
 // Layout: compact load bar on top, an optional "Manage samples" section
@@ -51,6 +52,55 @@ export function App() {
     }
   }
 
+  // --- drag & drop loading (files or whole folders from Explorer) ---------
+  const [dropOver, setDropOver] = useState(false);
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+
+  useEffect(() => {
+    let depth = 0; // dragenter/leave fire for every child element
+    const enter = (e: DragEvent) => { if (hasFiles(e)) { depth++; setDropOver(true); } };
+    const leave = (e: DragEvent) => { if (hasFiles(e) && --depth <= 0) { depth = 0; setDropOver(false); } };
+    const over = (e: DragEvent) => { if (hasFiles(e)) e.preventDefault(); };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;   // plot-card reordering etc.
+      e.preventDefault();
+      depth = 0;
+      setDropOver(false);
+      if (e.dataTransfer) onDropFiles(e.dataTransfer);
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function onDropFiles(dt: DataTransfer) {
+    setLoading(true);
+    try {
+      const files = await collectDropped(dt);
+      if (files.length === 0) { setStatus("No .fcs / .atx files in what was dropped."); return; }
+      let n = 0;
+      const failed: string[] = [];
+      for (let i = 0; i < files.length; i++) {
+        setStatus(`Uploading ${i + 1} / ${files.length}: ${files[i].relPath}`);
+        try { n += await uploadFile(files[i]); } catch (err) { failed.push(`${files[i].relPath} (${(err as Error).message})`); }
+      }
+      await refresh();
+      setStatus(`Loaded ${n} sample(s) from ${files.length} file(s)` + (failed.length ? ` · failed: ${failed.join(", ")}` : ""));
+    } catch (err) {
+      setStatus(`Error: ${(err as Error).message}`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   function pick(id: string) {
     setActive((prev) => ({ id, n: (prev?.n ?? 0) + 1 }));
   }
@@ -62,12 +112,17 @@ export function App() {
 
   return (
     <div className="app">
+      {dropOver && (
+        <div className="drop-overlay">
+          <div>Drop .fcs / .atx files or folders to load<br /><span className="muted">folders are read recursively; each folder becomes its own group</span></div>
+        </div>
+      )}
       <header>
         <h1>FlowScope</h1>
         <div className="load-bar">
           <input
             type="text"
-            placeholder="C:\\Lab\\data  or  C:\\Lab\\experiment.atx"
+            placeholder="Path, 📂 Browse, or drag & drop files / folders anywhere"
             value={path}
             onChange={(e) => setPath(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && onLoad()}

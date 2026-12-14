@@ -21,7 +21,6 @@ from typing import Optional
 
 import numpy as np
 
-from flowscope.analysis.compensation import auto_compensate
 from flowscope.analysis.statistics import compare_groups, geometric_mfi, median_fluorescence
 from flowscope.io import Sample
 
@@ -49,8 +48,8 @@ def group_key(sample: Sample, group_by: str) -> str:
     return g
 
 
-def sample_row(sample: Sample, chain: list[dict], channel: Optional[str], compensate: bool) -> dict:
-    s = auto_compensate(sample) if compensate else sample
+def sample_row(s: Sample, chain: list[dict], channel: Optional[str]) -> dict:
+    """``s`` is the (already compensated, see Store.get) sample."""
     n_total = int(s.n_events)
     if chain:
         pmask = parent_mask(s, chain[:-1]) if len(chain) > 1 else np.ones(n_total, dtype=bool)
