@@ -119,3 +119,67 @@ def compare(values: dict[str, list[float]], parametric: bool, equal_var: bool, o
         "posthoc": posthoc,
     }
     return {"summary": summary, "comparison": comparison, "data": data}
+
+
+# --------------------------------------------------------------------------
+# Significance brackets (shared by the on-screen plot and the figure export)
+# --------------------------------------------------------------------------
+
+def select_brackets(comparison: Optional[dict], groups: list[str], pairs_mode: str, only_sig: bool) -> list[dict]:
+    """Pairs to annotate: post-hoc pairs (>2 groups) or the test p (2 groups).
+
+    pairs_mode "vs_first" keeps only comparisons against the first group (e.g.
+    Control vs each drug); only_sig drops p >= 0.05.
+    """
+    if not comparison or len(groups) < 2:
+        return []
+    if comparison.get("posthoc"):
+        pairs = [dict(p) for p in comparison["posthoc"]["pairs"]]
+    elif len(groups) == 2:
+        pairs = [{"a": groups[0], "b": groups[1], "p": comparison.get("p_value")}]
+    else:
+        pairs = []
+    if pairs_mode == "vs_first":
+        pairs = [p for p in pairs if groups[0] in (p["a"], p["b"])]
+    if only_sig:
+        pairs = [p for p in pairs if p["p"] is not None and p["p"] < 0.05]
+    idx = {g: i for i, g in enumerate(groups)}
+    pairs = [p for p in pairs if p["a"] in idx and p["b"] in idx]
+    # Short brackets first so they stack neatly.
+    pairs.sort(key=lambda p: (abs(idx[p["a"]] - idx[p["b"]]), min(idx[p["a"]], idx[p["b"]])))
+    return pairs
+
+
+def p_text(p: Optional[float], mode: str) -> str:
+    if p is None or not math.isfinite(p):
+        return "n.s." if mode == "stars" else "p = n/a"
+    if mode == "p":
+        return f"p = {p:.2g}" if p >= 1e-4 else "p < 0.0001"
+    if p < 1e-4:
+        return "****"
+    if p < 1e-3:
+        return "***"
+    if p < 1e-2:
+        return "**"
+    if p < 0.05:
+        return "*"
+    return "n.s."
+
+
+def draw_brackets(ax, groups: list[str], data: dict, brackets: list[dict], mode: str) -> None:
+    """Stack significance brackets above the data on a group_scatter axis."""
+    if not brackets:
+        return
+    idx = {g: i for i, g in enumerate(groups)}
+    vals = [v for g in groups for v in np.asarray(data.get(g, []), float)]
+    top = max(vals) if vals else 1.0
+    bottom = min(min(vals), 0.0) if vals else 0.0
+    step = ((top - bottom) or 1.0) * 0.1
+    for level, b in enumerate(brackets):
+        x1, x2 = sorted((idx[b["a"]], idx[b["b"]]))
+        y = top + step * (level + 0.6)
+        ax.plot([x1, x1, x2, x2], [y, y + step * 0.25, y + step * 0.25, y], color="black", linewidth=0.5)
+        ax.text((x1 + x2) / 2, y + step * 0.28, p_text(b["p"], mode),
+                ha="center", va="bottom", fontsize=6 if mode == "stars" else 5)
+    lo, hi = ax.get_ylim()
+    ax.set_ylim(lo, max(hi, top + step * (len(brackets) + 0.9)))

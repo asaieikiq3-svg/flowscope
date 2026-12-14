@@ -19,6 +19,8 @@ localhost dev ports.
 from __future__ import annotations
 
 import math
+import os
+import string
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
@@ -191,6 +193,112 @@ def load(req: LoadRequest) -> LoadResponse:
             detail=f"No .fcs or .atx files found at: {req.path}",
         )
     return LoadResponse(loaded=ids, count=len(ids))
+
+
+class LoadManyRequest(BaseModel):
+    paths: list[str]
+    recursive: bool = False   # also load every subfolder with .fcs/.atx
+
+
+class LoadManyResponse(BaseModel):
+    loaded: list[str]
+    count: int
+    errors: dict[str, str]    # path -> error message
+
+
+@app.post("/api/load_many", response_model=LoadManyResponse)
+def load_many(req: LoadManyRequest) -> LoadManyResponse:
+    """Load several folders/files at once (picked in the folder browser)."""
+    ids: list[str] = []
+    errors: dict[str, str] = {}
+    for p in req.paths:
+        try:
+            got = STORE.load_tree(p) if req.recursive else STORE.load_path(p)
+            if not got:
+                errors[p] = "no .fcs or .atx files"
+            ids.extend(got)
+        except (ValueError, FileNotFoundError, OSError) as e:
+            errors[p] = str(e)
+    return LoadManyResponse(loaded=ids, count=len(ids), errors=errors)
+
+
+class FsEntry(BaseModel):
+    name: str
+    path: str
+    n_files: int = 0          # .fcs/.atx directly inside (folders only)
+
+
+class FsListing(BaseModel):
+    path: str                 # "" = top level (drives / home)
+    parent: Optional[str]
+    dirs: list[FsEntry]
+    files: list[FsEntry]      # .fcs / .atx files in this folder
+
+
+def _count_data_files(path: str) -> int:
+    try:
+        with os.scandir(path) as it:
+            return sum(1 for e in it if e.is_file() and e.name.lower().endswith((".fcs", ".atx")))
+    except OSError:
+        return 0
+
+
+@app.get("/api/fs/list", response_model=FsListing)
+def fs_list(path: str = "") -> FsListing:
+    """Folder browser for the local machine (the API only listens on
+    127.0.0.1). Lists sub-folders and .fcs/.atx files; never reads contents."""
+    if not path:
+        tops: list[FsEntry] = []
+        if os.name == "nt":
+            for letter in string.ascii_uppercase:
+                d = f"{letter}:\\"
+                if os.path.exists(d):
+                    tops.append(FsEntry(name=d, path=d))
+        else:
+            tops.append(FsEntry(name="/", path="/"))
+        home = os.path.expanduser("~")
+        tops.insert(0, FsEntry(name=f"🏠 {home}", path=home))
+        return FsListing(path="", parent=None, dirs=tops, files=[])
+
+    path = os.path.abspath(path)
+    if not os.path.isdir(path):
+        raise HTTPException(status_code=404, detail=f"not a folder: {path}")
+    dirs: list[FsEntry] = []
+    files: list[FsEntry] = []
+    try:
+        with os.scandir(path) as it:
+            entries = sorted(it, key=lambda e: e.name.lower())
+    except OSError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
+    for e in entries:
+        if e.name.startswith((".", "$")):
+            continue
+        try:
+            if e.is_dir():
+                dirs.append(FsEntry(name=e.name, path=e.path, n_files=_count_data_files(e.path)))
+            elif e.name.lower().endswith((".fcs", ".atx")):
+                files.append(FsEntry(name=e.name, path=e.path))
+        except OSError:
+            continue
+    parent = os.path.dirname(path)
+    return FsListing(path=path, parent=parent if parent != path else "", dirs=dirs, files=files)
+
+
+class RenameRequest(BaseModel):
+    field: str                  # "group" | "subgroup"
+    old: str
+    new: str
+    origin: Optional[str] = None   # limit to one folder/.atx; None = all
+
+
+@app.post("/api/groups/rename")
+def rename_group(req: RenameRequest) -> dict:
+    if req.field not in ("group", "subgroup"):
+        raise HTTPException(status_code=400, detail="field must be group or subgroup")
+    new = req.new.strip()
+    if req.field == "group" and not new:
+        raise HTTPException(status_code=400, detail="group name cannot be empty")
+    return {"changed": STORE.rename(req.field, req.old, new, req.origin)}
 
 
 @app.get("/api/samples", response_model=list[SampleMeta])
@@ -400,8 +508,17 @@ class GroupStatsRequest(BaseModel):
     channel: Optional[str] = None        # channel for MFI metrics
     metric: str = "percent_parent"       # see backend.stats.METRICS
     group_by: str = "group"              # group | subgroup | group+subgroup
-    groups: Optional[list[str]] = None   # groups to include, in this order
+    groups: Optional[list[str]] = None   # compared categories to include, in this order
+    # Sample filters applied BEFORE grouping, e.g. group "2h" only, then compare
+    # by subgroup (Control vs drug A vs drug B); or subgroup "Control" only, then
+    # compare by group (0h vs 2h vs 12h). None = no filter.
+    filter_groups: Optional[list[str]] = None
+    filter_subgroups: Optional[list[str]] = None
     sample_ids: Optional[list[str]] = None
+    # Figure: significance brackets
+    sig: str = "stars"                   # off | stars | p
+    sig_pairs: str = "all"               # all | vs_first (each vs the first group)
+    sig_only: bool = False               # draw only p < 0.05
     parametric: bool = True
     equal_var: bool = False
     compensate: bool = True
@@ -410,7 +527,7 @@ class GroupStatsRequest(BaseModel):
 
 
 def _group_stats(req: GroupStatsRequest) -> dict:
-    from .stats import METRICS, compare, group_key, sample_row
+    from .stats import METRICS, compare, group_key, sample_row, select_brackets
 
     if req.metric not in METRICS:
         raise HTTPException(status_code=400, detail=f"unknown metric {req.metric!r}")
@@ -425,6 +542,10 @@ def _group_stats(req: GroupStatsRequest) -> dict:
     for sid in ids:
         s = STORE.samples.get(sid)
         if s is None:
+            continue
+        if req.filter_groups is not None and (s.group or "ungrouped") not in req.filter_groups:
+            continue
+        if req.filter_subgroups is not None and (s.subgroup or "—") not in req.filter_subgroups:
             continue
         key = group_key(s, req.group_by)
         if req.groups is not None and key not in req.groups:
@@ -450,11 +571,17 @@ def _group_stats(req: GroupStatsRequest) -> dict:
     label = METRICS[req.metric]
     if req.metric in ("median", "geo_mean") and req.channel:
         label = f"{label} — {STORE.channel_label(req.channel)}"
+    plotted = list(out["data"].keys())
+    brackets = (
+        [] if req.sig == "off"
+        else select_brackets(out["comparison"], plotted, req.sig_pairs, req.sig_only)
+    )
     return {
         "rows": rows,
         "summary": out["summary"],
         "comparison": out["comparison"],
         "metric_label": label,
+        "brackets": brackets,
         "_data": out["data"],
     }
 
@@ -481,17 +608,15 @@ def group_stats_figure(req: GroupStatsRequest) -> Response:
     data = res["_data"]
     if not data:
         raise HTTPException(status_code=400, detail="no values to plot")
-    annotate = None
-    cmp_ = res["comparison"]
-    if cmp_ and cmp_.get("posthoc"):
-        annotate = {(p["a"], p["b"]): (p["p"] if p["p"] is not None else float("nan"))
-                    for p in cmp_["posthoc"]["pairs"]}
-    elif cmp_ and len(data) == 2:
-        a, b = list(data.keys())
-        annotate = {(a, b): cmp_["p_value"] if cmp_["p_value"] is not None else float("nan")}
+    from .stats import draw_brackets
+
     apply_nature_style()
     ylabel = f"{req.title} {res['metric_label']}".strip()
-    fig = group_scatter(data, ylabel=ylabel, annotate_p=annotate)
+    # Brackets are drawn here (optional, stars or p values, selectable pairs).
+    fig = group_scatter(data, ylabel=ylabel, annotate_p=None)
+    if req.sig != "off":
+        draw_brackets(fig.axes[0], list(data.keys()), data, res["brackets"], req.sig)
+        fig.tight_layout()
     buf = io.BytesIO()
     fig.savefig(buf, format=req.fmt, dpi=600, bbox_inches="tight")
     import matplotlib.pyplot as plt

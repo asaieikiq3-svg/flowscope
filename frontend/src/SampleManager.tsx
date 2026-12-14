@@ -14,12 +14,15 @@ export function SampleManager({
   onChanged: () => void;        // groups changed -> reload sample list
   onLabelsChanged: () => void;  // marker renamed -> refetch plot labels
 }) {
-  const [tab, setTab] = useState<"groups" | "markers">("groups");
+  const [tab, setTab] = useState<"groups" | "rename" | "markers">("groups");
   return (
     <div className="manager">
       <div className="param-buttons">
         <button className={tab === "groups" ? "seg active" : "seg"} onClick={() => setTab("groups")}>
           Groups / subgroups
+        </button>
+        <button className={tab === "rename" ? "seg active" : "seg"} onClick={() => setTab("rename")}>
+          Rename groups
         </button>
         <button className={tab === "markers" ? "seg active" : "seg"} onClick={() => setTab("markers")}>
           Marker names
@@ -27,6 +30,8 @@ export function SampleManager({
       </div>
       {tab === "groups" ? (
         <GroupEditor samples={samples} onChanged={onChanged} />
+      ) : tab === "rename" ? (
+        <GroupRenamer samples={samples} onChanged={onChanged} />
       ) : (
         <MarkerEditor onChanged={onLabelsChanged} />
       )}
@@ -211,6 +216,78 @@ function MarkerRow({ r, onSave }: { r: MarkerInfo; onSave: (m: string) => void }
           onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
       </td>
       <td className="muted">{r.label}</td>
+    </tr>
+  );
+}
+
+
+// Rename a group / subgroup on every sample that has it (all folders, or one).
+function GroupRenamer({ samples, onChanged }: { samples: SampleMeta[]; onChanged: () => void }) {
+  const [origin, setOrigin] = useState("");
+  const [msg, setMsg] = useState("");
+  const origins = [...new Set(samples.map((s) => s.origin ?? "—"))];
+  const scoped = samples.filter((s) => !origin || (s.origin ?? "—") === origin);
+
+  const count = (field: "group" | "subgroup") => {
+    const m = new Map<string, number>();
+    for (const s of scoped) {
+      const v = (field === "group" ? s.group : s.subgroup) ?? "";
+      if (v) m.set(v, (m.get(v) ?? 0) + 1);
+    }
+    return [...m.entries()];
+  };
+
+  async function rename(field: "group" | "subgroup", old: string, next: string) {
+    const nv = next.trim();
+    if (nv === old) return;
+    if (field === "group" && !nv) { setMsg("Group name cannot be empty."); return; }
+    try {
+      const r = await api.renameGroup({ field, old, new: nv, origin: origin || undefined });
+      setMsg(`${field === "group" ? "Group" : "Subgroup"} "${old}" → "${nv || "(none)"}" on ${r.changed} sample(s).`);
+      onChanged();
+    } catch (e) {
+      setMsg(`Error: ${(e as Error).message}`);
+    }
+  }
+
+  return (
+    <div className="group-renamer">
+      <div className="mgr-row">
+        <select value={origin} onChange={(e) => setOrigin(e.target.value)} title="Scope">
+          <option value="">All folders</option>
+          {origins.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+        <span className="muted">Edit a name and press Enter. Renaming to an existing name merges the two.</span>
+      </div>
+      {msg && <div className="muted">{msg}</div>}
+      <div className="rename-cols">
+        {(["group", "subgroup"] as const).map((field) => (
+          <table key={field} className="mgr-table">
+            <thead><tr><th>{field === "group" ? "Group" : "Subgroup"}</th><th>Samples</th></tr></thead>
+            <tbody>
+              {count(field).map(([name, n]) => (
+                <RenameRow key={`${origin}|${name}`} name={name} n={n} onRename={(v) => rename(field, name, v)} />
+              ))}
+              {count(field).length === 0 && <tr><td colSpan={2} className="muted">none</td></tr>}
+            </tbody>
+          </table>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function RenameRow({ name, n, onRename }: { name: string; n: number; onRename: (v: string) => void }) {
+  const [v, setV] = useState(name);
+  useEffect(() => setV(name), [name]);
+  return (
+    <tr>
+      <td>
+        <input className="group-edit" value={v} onChange={(e) => setV(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") onRename(v); if (e.key === "Escape") setV(name); }}
+          onBlur={() => setV(name)} />
+      </td>
+      <td className="muted">{n}</td>
     </tr>
   );
 }

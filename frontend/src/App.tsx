@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, type SampleMeta } from "./api";
 import { SampleTree } from "./SampleTree";
 import { SampleManager } from "./SampleManager";
+import { FolderBrowser } from "./FolderBrowser";
 import { PlotPanel } from "./PlotPanel";
 
 // Layout: compact load bar on top, an optional "Manage samples" section
@@ -14,6 +15,7 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [backendOk, setBackendOk] = useState<boolean | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
+  const [browseOpen, setBrowseOpen] = useState(false);
   // n increments on every pick so re-clicking the same sample re-syncs plots.
   const [active, setActive] = useState<{ id: string; n: number } | null>(null);
   const [labelsRev, setLabelsRev] = useState(0);
@@ -74,6 +76,14 @@ export function App() {
             {loading ? "Loading…" : "Load"}
           </button>
           <button
+            className={browseOpen ? "seg active" : "seg"}
+            onClick={() => setBrowseOpen(!browseOpen)}
+            disabled={backendOk === false}
+            title="Pick several folders and load them at once"
+          >
+            📂 Browse…
+          </button>
+          <button
             className={manageOpen ? "seg active" : "seg"}
             onClick={() => setManageOpen(!manageOpen)}
             disabled={samples.length === 0}
@@ -92,6 +102,15 @@ export function App() {
         <div className="banner error">
           Backend not reachable. Is the Python API running on port 8000?
         </div>
+      )}
+
+      {browseOpen && (
+        <section className="panel">
+          <FolderBrowser
+            onLoaded={(msg) => { setStatus(msg); refresh(); }}
+            onClose={() => setBrowseOpen(false)}
+          />
+        </section>
       )}
 
       {manageOpen && samples.length > 0 && (
