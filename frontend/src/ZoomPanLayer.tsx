@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from "react";
 // - drag to pan (only when not editing a gate; while editing, drags belong to
 //   the gate)
 // - double-click to reset the view (only when not editing)
-// - clickable axis-label hot spots (onAxisClick)
+// - clickable axis-label hot spots (onAxisClick: change channel)
+// - clickable tick-label hot spots (onTickClick: type the axis range)
 //
 // The view is expressed in DISPLAY (transformed) units, the same space as the
 // plot extents and the gates, so gates stay aligned when zooming.
@@ -30,6 +31,7 @@ export function ZoomPanLayer({
   editing,
   onViewChange,
   onAxisClick,
+  onTickClick,
   children,
 }: {
   // Currently plotted extent (from the server response).
@@ -38,6 +40,7 @@ export function ZoomPanLayer({
   editing: boolean;
   onViewChange: (v: View | null) => void;
   onAxisClick: (axis: "x" | "y") => void;
+  onTickClick: (axis: "x" | "y") => void;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -150,6 +153,23 @@ export function ZoomPanLayer({
           {children}
         </div>
       </div>
+      {/* Tick-label hot spots: click to type the axis range. */}
+      <button
+        className="axis-hotspot axis-ticks"
+        title="Click to set the X range"
+        style={{ left: PAD.left, top: PAD.top + INNER_H + 1, width: INNER_W, height: 17 }}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={() => onTickClick("x")}
+      />
+      {zoomY && (
+        <button
+          className="axis-hotspot axis-ticks"
+          title="Click to set the Y range"
+          style={{ left: 25, top: PAD.top, width: PAD.left - 26, height: INNER_H }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={() => onTickClick("y")}
+        />
+      )}
       {/* Axis label hot spots (sit outside the plotting area). */}
       <button
         className="axis-hotspot axis-x"

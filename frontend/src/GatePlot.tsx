@@ -50,6 +50,7 @@ export function GatePlot({
   transform,
   xChannel,
   yChannel,
+  label,
   width = 320,
   height = 300,
   onShapeChange,
@@ -63,6 +64,7 @@ export function GatePlot({
   transform: string;
   xChannel: string;
   yChannel: string;
+  label?: string;              // e.g. "Gate 1  42.3%", drawn next to the gate
   width?: number;
   height?: number;
   onShapeChange: (s: GateShape) => void;
@@ -321,6 +323,38 @@ export function GatePlot({
             style={{ cursor: "move" }} onMouseDown={(ev) => startDrag(ev, { kind: "quad" })} />
         );
     }
+  }
+
+  // Gate name (+ %) next to the finished gate.
+  const anchor = completed && label && shape ? labelAnchor(shape) : null;
+  if (anchor) {
+    const x = Math.min(PAD.left + plotW - 4, Math.max(PAD.left + 4, anchor.x));
+    const y = Math.min(PAD.top + plotH - 4, Math.max(PAD.top + 12, anchor.y));
+    overlay.push(
+      <text key="label" x={x} y={y} textAnchor={anchor.anchor} className="gate-label">{label}</text>
+    );
+  }
+
+  function labelAnchor(s: GateShape): { x: number; y: number; anchor: "start" | "middle" } | null {
+    if (s.kind === "polygon" && s.vertices?.length) {
+      const top = s.vertices.map((v) => toPx(v[0], v[1])).reduce((a, b) => (b.py < a.py ? b : a));
+      return { x: top.px, y: top.py - 6, anchor: "middle" };
+    }
+    if (s.kind === "rectangle") {
+      const a = toPx(s.x_min ?? 0, s.y_min ?? 0);
+      const b = toPx(s.x_max ?? 0, s.y_max ?? 0);
+      return { x: Math.min(a.px, b.px) + 2, y: Math.min(a.py, b.py) - 4, anchor: "start" };
+    }
+    if (s.kind === "ellipse") {
+      const c = toPx(s.cx ?? 0, s.cy ?? 0);
+      const e = toPx((s.cx ?? 0) + (s.rx ?? 0), (s.cy ?? 0) + (s.ry ?? 0));
+      return { x: c.px, y: c.py - Math.abs(e.py - c.py) - 4, anchor: "middle" };
+    }
+    if (s.kind === "quadrant") {
+      const c = toPx(s.x_split ?? 0, s.y_split ?? 0);
+      return { x: c.px + 6, y: c.py - 6, anchor: "start" };
+    }
+    return null;
   }
 
   return (
