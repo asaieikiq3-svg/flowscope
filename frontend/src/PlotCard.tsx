@@ -2,6 +2,7 @@ import type { HTMLAttributes } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
   api,
+  type DetectorInfo,
   type DensityData,
   type GateStats,
   type HistogramData,
@@ -36,6 +37,36 @@ export interface PlotSpec {
 }
 
 const DENSITY_TOOLS: GateKind[] = ["polygon", "rectangle", "ellipse", "quadrant"];
+
+// Default view when the user has not zoomed. A log10 histogram would otherwise
+// auto-scale to the small debris counts, so it starts at 10^1–10^6.
+export function defaultView(kind: PlotSpec["kind"], transform: string): View | null {
+  if (kind === "histogram" && transform === "log10") return { x: [1, 6] };
+  return null;
+}
+
+const rawName = (d: DetectorInfo, prefer = "A") =>
+  d.params.includes(prefer) ? `${d.detector}-${prefer}` : d.params[0] ? `${d.detector}-${d.params[0]}` : d.detector;
+
+const isScatter = (d: DetectorInfo, which: "FSC" | "SSC") => d.detector.toUpperCase().startsWith(which);
+const isTime = (d: DetectorInfo) => /^time$/i.test(d.detector);
+
+// Default channels: density = FSC-A × SSC-A; histogram = first fluorescence
+// detector (-A). Falls back to whatever exists if a sample lacks these.
+function defaultChannels(kind: PlotSpec["kind"], dets: DetectorInfo[]): { x: string | null; y: string | null } {
+  if (dets.length === 0) return { x: null, y: null };
+  const fsc = dets.find((d) => isScatter(d, "FSC"));
+  const ssc = dets.find((d) => isScatter(d, "SSC"));
+  const others = dets.filter((d) => !isTime(d));
+  const fluor = others.filter((d) => !isScatter(d, "FSC") && !isScatter(d, "SSC"));
+  if (kind === "density") {
+    const xd = fsc ?? others[0] ?? dets[0];
+    const yd = ssc ?? others.find((d) => d !== xd) ?? dets.find((d) => d !== xd) ?? xd;
+    return { x: rawName(xd), y: rawName(yd) };
+  }
+  const hd = fluor[0] ?? fsc ?? others[0] ?? dets[0];
+  return { x: rawName(hd), y: null };
+}
 
 export function PlotCard({
   spec,
@@ -76,8 +107,25 @@ export function PlotCard({
 
   const parentChain = resolveChain(gates, parentGateId);
   const chainKey = JSON.stringify(parentChain);
-  const view = spec.view ?? null;
+  // Effective view: the user's zoom, else the default range for this plot type.
+  const view = spec.view ?? defaultView(kind, transform);
   const viewKey = JSON.stringify(view);
+
+  // Fill in default channels for a new plot (x not chosen yet).
+  useEffect(() => {
+    if (x || !sampleId) return;
+    let alive = true;
+    api
+      .channels(sampleId)
+      .then((r) => {
+        if (!alive) return;
+        const d = defaultChannels(kind, r.detectors);
+        if (d.x) onChange(d);
+      })
+      .catch((e) => alive && setErr((e as Error).message));
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sampleId, kind, x]);
 
   // Axis-label click opens a small channel picker for that axis.
   const [axisMenu, setAxisMenu] = useState<"x" | "y" | null>(null);
@@ -166,7 +214,7 @@ export function PlotCard({
             </span>
           )}
         </span>
-        {view && (
+        {spec.view && (
           <button
             className="icon-btn"
             title="Reset zoom (or double-click the plot)"
@@ -295,7 +343,7 @@ export function PlotCard({
                   onFinish={() => setCompleted(true)}
                 />
               ) : (
-                <PlotCanvas data={data} width={320} height={300} />
+                <PlotCanvas data={data} width={320} height={300} transform={transform} />
               )}
             </ZoomPanLayer>
 
@@ -316,13 +364,14 @@ export function PlotCard({
         {data && (
           <p className="muted">
             {data.n.toLocaleString()} events
-            {view ? " · zoomed (scroll to zoom, drag to pan, double-click to reset)" : " · scroll to zoom, drag to pan"}
+            {spec.view ? " · zoomed (scroll to zoom, drag to pan, double-click to reset)" : " · scroll to zoom, drag to pan"}
           </p>
         )}
 
         {data && x && (kind === "histogram" || y) && (
           <ExportControls
             spec={spec}
+            view={view}
             parentGates={parentChain}
             ownGate={ownGate}
           />
@@ -375,10 +424,12 @@ export function PlotCard({
 // optionally include the drawn gate outline, then download.
 function ExportControls({
   spec,
+  view,
   parentGates,
   ownGate,
 }: {
   spec: PlotSpec;
+  view: View | null;
   parentGates: Record<string, unknown>[];
   ownGate?: Gate;
 }) {
@@ -407,8 +458,8 @@ function ExportControls({
         show_axis_labels: axisLabels,
         show_count: count,
         // Export what is on screen, including the current zoom.
-        x_range: spec.view?.x,
-        y_range: spec.kind === "density" ? spec.view?.y : undefined,
+        x_range: view?.x,
+        y_range: spec.kind === "density" ? view?.y : undefined,
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

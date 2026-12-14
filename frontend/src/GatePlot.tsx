@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { DensityData } from "./api";
 import type { GateKind, GateShape } from "./gates";
+import { drawTicks } from "./axes";
 
 // Density plot with a multi-shape gating overlay. Canvas draws the density; an
 // SVG on top draws/edits the gate. All shape params are in DISPLAY coordinates.
@@ -119,6 +120,7 @@ export function GatePlot({
     ctx.strokeStyle = "#444a57";
     ctx.lineWidth = 1;
     ctx.strokeRect(PAD.left, PAD.top, plotW, plotH);
+    drawTicks(ctx, { width, height, transform, x: [data.x_min, data.x_max], y: [data.y_min, data.y_max] });
     ctx.fillStyle = "#c7ccd6";
     ctx.font = "12px Arial";
     ctx.textAlign = "center";
@@ -128,7 +130,7 @@ export function GatePlot({
     ctx.rotate(-Math.PI / 2);
     ctx.fillText(data.y_label, 0, 0);
     ctx.restore();
-  }, [data, width, height, plotW, plotH]);
+  }, [data, width, height, plotW, plotH, transform]);
 
   // Mouse position relative to the SVG (not to whatever element was hit).
   function local(e: React.MouseEvent) {
