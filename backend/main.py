@@ -133,8 +133,8 @@ class GateStatsRequest(BaseModel):
 class ChannelStat(BaseModel):
     channel: str
     label: str
-    median: float
-    geo_mean: float
+    median: Optional[float] = None   # null when undefined (e.g. empty gate)
+    geo_mean: Optional[float] = None
 
 
 class ExportRequest(BaseModel):
@@ -297,6 +297,10 @@ def gate_stats(req: GateStatsRequest) -> GateStatsResponse:
     percent = (100.0 * n_in / n_parent) if n_parent else 0.0
 
     # MFI on the RAW values of the gated events, for each gated channel.
+    def _finite(v: float) -> Optional[float]:
+        import math
+        return v if (v is not None and math.isfinite(v)) else None
+
     channel_stats: list[ChannelStat] = []
     if n_in > 0:
         for ch in channels:
@@ -305,8 +309,8 @@ def gate_stats(req: GateStatsRequest) -> GateStatsResponse:
                 ChannelStat(
                     channel=ch,
                     label=STORE.channel_label(ch),
-                    median=median_fluorescence(vals),
-                    geo_mean=geometric_mfi(vals),
+                    median=_finite(median_fluorescence(vals)),
+                    geo_mean=_finite(geometric_mfi(vals)),
                 )
             )
     return GateStatsResponse(

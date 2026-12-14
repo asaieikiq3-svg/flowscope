@@ -305,8 +305,8 @@ export function PlotCard({
                 {stats.channel_stats.map((c) => (
                   <tr key={c.channel}>
                     <td>{c.label}</td>
-                    <td>{c.median.toFixed(1)}</td>
-                    <td>{c.geo_mean.toFixed(1)}</td>
+                    <td>{c.median != null ? c.median.toFixed(1) : "—"}</td>
+                    <td>{c.geo_mean != null ? c.geo_mean.toFixed(1) : "—"}</td>
                   </tr>
                 ))}
               </tbody>
