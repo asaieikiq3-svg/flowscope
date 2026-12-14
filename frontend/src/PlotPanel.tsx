@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type SampleMeta } from "./api";
 import { PlotCard, type PlotSpec } from "./PlotCard";
 import type { Gate, GateShape } from "./gates";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 // Manages a grid of plots and the central list of gates. Each plot references a
 // parent gate by id (or none); gates carry a running number ("Gate 1", ...).
@@ -150,18 +151,20 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
               onDragOver={(e) => e.preventDefault()}
               onDrop={() => onDrop(spec.pid)}
             >
-              <PlotCard
-                spec={spec}
-                samples={samples}
-                gates={gates}
-                transforms={transforms}
-                onChange={(patch) => update(spec.pid, patch)}
-                onDelete={() => remove(spec.pid)}
-                onUpsertGate={(shape) => upsertGate(spec, shape)}
-                onRenameGate={renameGate}
-                onCreateChild={() => createChild(spec)}
-                onArmDrag={() => setArmedPid(spec.pid)}
-              />
+              <ErrorBoundary>
+                <PlotCard
+                  spec={spec}
+                  samples={samples}
+                  gates={gates}
+                  transforms={transforms}
+                  onChange={(patch) => update(spec.pid, patch)}
+                  onDelete={() => remove(spec.pid)}
+                  onUpsertGate={(shape) => upsertGate(spec, shape)}
+                  onRenameGate={renameGate}
+                  onCreateChild={() => createChild(spec)}
+                  onArmDrag={() => setArmedPid(spec.pid)}
+                />
+              </ErrorBoundary>
             </div>
           ))}
         </div>
