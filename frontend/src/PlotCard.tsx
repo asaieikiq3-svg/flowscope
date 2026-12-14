@@ -37,6 +37,7 @@ export interface PlotSpec {
 }
 
 const DENSITY_TOOLS: GateKind[] = ["polygon", "rectangle", "ellipse", "quadrant"];
+const TOOL_ICON: Record<string, string> = { polygon: "⬠", rectangle: "▭", ellipse: "◯", quadrant: "✚" };
 
 // Default view when the user has not zoomed. A log10 histogram would otherwise
 // auto-scale to the small debris counts, so it starts at 10^1–10^6.
@@ -129,6 +130,9 @@ export function PlotCard({
 
   // Axis-label click opens a small channel picker for that axis.
   const [axisMenu, setAxisMenu] = useState<"x" | "y" | null>(null);
+  // Tick-label click opens a min/max range editor for that axis.
+  const [rangeMenu, setRangeMenu] = useState<"x" | "y" | null>(null);
+  const [showMfi, setShowMfi] = useState(false);
 
   // Changing what is plotted resets the zoom.
   function setChannel(axis: "x" | "y", raw: string) {
@@ -193,6 +197,11 @@ export function PlotCard({
 
   const sample = samples.find((s) => s.id === sampleId);
   const ownGate = gates.find((g) => g.id === spec.ownGateId);
+  // Shown next to the gate on the plot, FlowJo-style ("Gate 1  42.3%").
+  const gateLabel =
+    completed && ownGate
+      ? `${ownGate.name}${stats ? `  ${stats.percent.toFixed(1)}%` : ""}`
+      : undefined;
 
   const parentOptions = gates.filter(
     (g) =>
@@ -234,60 +243,54 @@ export function PlotCard({
         <button className="icon-btn danger" title="Delete" onClick={onDelete}>🗑</button>
       </div>
 
+      {/* Compact controls. Channels are picked by clicking the axis labels. */}
       {open && (
-        <div className="plot-card-controls">
+        <div className="plot-card-controls compact">
           {/* Switching sample keeps the zoom, so samples can be compared at the same range. */}
-          <select value={sampleId} onChange={(e) => onChange({ sampleId: e.target.value })}>
+          <select
+            className="ctl-sample"
+            title="Sample"
+            value={sampleId}
+            onChange={(e) => onChange({ sampleId: e.target.value })}
+          >
             {samples.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name} [{s.group ?? "—"}] {s.origin ? `(${s.origin})` : ""}
               </option>
             ))}
           </select>
-
-          <div className="control">
-            <label className="muted">Parent gate</label>
-            <select
-              value={parentGateId ?? ""}
-              onChange={(e) => onChange({ parentGateId: e.target.value || null })}
-            >
-              <option value="">None (all events)</option>
-              {parentOptions.map((g) => (
-                <option key={g.id} value={g.id}>{g.name}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="row-wrap">
-            <ChannelPicker sampleId={sampleId} label="X" value={x} onChange={(raw) => setChannel("x", raw)} />
-            {kind === "density" && (
-              <ChannelPicker sampleId={sampleId} label="Y" value={y} onChange={(raw) => setChannel("y", raw)} />
-            )}
-            <div className="control">
-              <label className="muted">Transform</label>
-              <select value={transform} onChange={(e) => onChange({ transform: e.target.value, view: null })}>
-                {transforms.map((t) => (
-                  <option key={t} value={t}>{t}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
+          <select
+            title="Parent gate (population to plot)"
+            value={parentGateId ?? ""}
+            onChange={(e) => onChange({ parentGateId: e.target.value || null })}
+          >
+            <option value="">All events</option>
+            {parentOptions.map((g) => (
+              <option key={g.id} value={g.id}>↳ {g.name}</option>
+            ))}
+          </select>
+          <select
+            title="Transform"
+            value={transform}
+            onChange={(e) => onChange({ transform: e.target.value, view: null })}
+          >
+            {transforms.map((t) => (
+              <option key={t} value={t}>{t}</option>
+            ))}
+          </select>
           {/* Gate shape selector (density only; histogram uses range). */}
           {kind === "density" && (
-            <div className="control">
-              <label className="muted">Gate shape</label>
-              <div className="param-buttons">
-                {DENSITY_TOOLS.map((t) => (
-                  <button
-                    key={t}
-                    className={tool === t ? "seg active" : "seg"}
-                    onClick={() => { onChange({ gateTool: t }); resetGate(); }}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </div>
+            <div className="param-buttons">
+              {DENSITY_TOOLS.map((t) => (
+                <button
+                  key={t}
+                  title={`Gate shape: ${t}`}
+                  className={tool === t ? "seg icon active" : "seg icon"}
+                  onClick={() => { onChange({ gateTool: t }); resetGate(); }}
+                >
+                  {TOOL_ICON[t]}
+                </button>
+              ))}
             </div>
           )}
         </div>
@@ -300,12 +303,12 @@ export function PlotCard({
         {data && editing && (
           <div className="gate-hint muted">
             {data.kind === "histogram"
-              ? "Drag to set a range; drag an edge to move one side, or inside the band to move it. Release an edge at the plot border to make it open-ended (▶ includes off-scale events)."
+              ? "Drag a range · edge to the border = open-ended ▶"
               : tool === "polygon"
-              ? "Click to add points; click the first point (or double-click) to close."
+              ? "Click points · click the first point to close"
               : tool === "quadrant"
-              ? "Click to place the crosshair."
-              : "Drag to draw; drag the handle to resize, the body to move."}
+              ? "Click to place the crosshair"
+              : "Drag to draw · handle resizes, body moves"}
             {" "}<button className="link-btn" onClick={resetGate}>reset</button>
           </div>
         )}
@@ -317,7 +320,8 @@ export function PlotCard({
               zoomY={data.kind === "density"}
               editing={editing}
               onViewChange={(v) => onChange({ view: v })}
-              onAxisClick={(axis) => setAxisMenu(axisMenu === axis ? null : axis)}
+              onAxisClick={(axis) => { setRangeMenu(null); setAxisMenu(axisMenu === axis ? null : axis); }}
+              onTickClick={(axis) => { setAxisMenu(null); setRangeMenu(rangeMenu === axis ? null : axis); }}
             >
               {data.kind === "histogram" ? (
                 <HistogramGate
@@ -326,6 +330,7 @@ export function PlotCard({
                   shape={shape}
                   transform={transform}
                   xChannel={x ?? ""}
+                  label={gateLabel}
                   onShapeChange={setShape}
                   onFinish={() => setCompleted(true)}
                 />
@@ -339,6 +344,7 @@ export function PlotCard({
                   transform={transform}
                   xChannel={x ?? ""}
                   yChannel={y ?? ""}
+                  label={gateLabel}
                   onShapeChange={setShape}
                   onFinish={() => setCompleted(true)}
                 />
@@ -358,11 +364,33 @@ export function PlotCard({
                 onClose={() => setAxisMenu(null)}
               />
             )}
+
+            {rangeMenu && (
+              <RangeMenu
+                axis={rangeMenu}
+                transform={transform}
+                current={
+                  rangeMenu === "x"
+                    ? [data.x_min, data.x_max]
+                    : [(data as DensityData).y_min, (data as DensityData).y_max]
+                }
+                onApply={(r) => {
+                  const base: View = { ...(view ?? {}) };
+                  if (r) base[rangeMenu] = r;
+                  else delete base[rangeMenu];
+                  onChange({ view: base.x || base.y ? base : null });
+                }}
+                onClose={() => setRangeMenu(null)}
+              />
+            )}
           </div>
         )}
 
         {data && (
-          <p className="muted">
+          <p
+            className="muted plot-footer"
+            title="Scroll to zoom, drag to pan, double-click to reset. Click the tick labels to type a range, the axis title to change channel."
+          >
             {data.n.toLocaleString()} events
             {data.kind === "histogram" && (data.n_below ?? 0) > 0 && (
               <span title="Events left of the visible range (e.g. ~0 / negative values). An open-ended gate includes them.">
@@ -374,7 +402,7 @@ export function PlotCard({
                 {" "}· {data.n_above!.toLocaleString()} off-scale high ▶
               </span>
             )}
-            {spec.view ? " · zoomed (scroll to zoom, drag to pan, double-click to reset)" : " · scroll to zoom, drag to pan"}
+            {spec.view ? " · zoomed" : ""}
           </p>
         )}
 
@@ -389,26 +417,27 @@ export function PlotCard({
 
         {completed && stats && (
           <div className="gate-stats">
-            {ownGate && (
-              <div className="gate-name-row">
+            <div className="gate-stat-line">
+              {ownGate && (
                 <input
                   className="gate-name-edit"
                   value={ownGate.name}
                   onChange={(e) => onRenameGate(ownGate.id, e.target.value)}
                   title="Rename this gate"
                 />
-              </div>
-            )}
-            {/* stats body continues below */}
-            <div className="gate-stat-line">
-              <b>{stats.n_in.toLocaleString()}</b> / {stats.n_parent.toLocaleString()} events
-              (<b>{stats.percent.toFixed(2)}%</b> of parent)
-              {" "}
+              )}
+              <span>
+                <b>{stats.percent.toFixed(2)}%</b>{" "}
+                <span className="muted">({stats.n_in.toLocaleString()} / {stats.n_parent.toLocaleString()})</span>
+              </span>
               <button className="link-btn" title="Open a new plot gated on this population" onClick={onCreateChild}>
-                ↳ create child plot
+                ↳ child
+              </button>
+              <button className="link-btn" onClick={() => setShowMfi(!showMfi)}>
+                {showMfi ? "▾" : "▸"} MFI
               </button>
             </div>
-            <table className="gate-stat-table">
+            {showMfi && <table className="gate-stat-table">
               <thead>
                 <tr><th>Channel</th><th>Median</th><th>Geo-mean</th></tr>
               </thead>
@@ -421,7 +450,7 @@ export function PlotCard({
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table>}
           </div>
         )}
       </div>
@@ -567,6 +596,120 @@ function AxisMenu({
         <button className="icon-btn" title="Close" onClick={onClose}>✕</button>
       </div>
       <ChannelPicker sampleId={sampleId} label="Channel" value={value} onChange={onPick} />
+    </div>
+  );
+}
+
+
+// --- axis range editor ---------------------------------------------------
+// Inputs are in RAW units for linear / log10 / asinh (e.g. 10 and 1e6 for a
+// log10 axis) and converted to display units; logicle has no simple inverse,
+// so it is edited in display units.
+
+const ASINH_COFACTOR = 150; // must match backend TRANSFORM_DEFAULTS
+
+function toRaw(d: number, transform: string): number {
+  if (transform === "log10") return Math.pow(10, d);
+  if (transform === "asinh") return Math.sinh(d) * ASINH_COFACTOR;
+  return d;
+}
+
+function toDisplay(r: number, transform: string): number | null {
+  if (!isFinite(r)) return null;
+  if (transform === "log10") return r > 0 ? Math.log10(r) : null;
+  if (transform === "asinh") return Math.asinh(r / ASINH_COFACTOR);
+  return r;
+}
+
+function fmtRaw(v: number, transform: string): string {
+  if (transform === "log10") {
+    const e = Math.log10(v);
+    if (Math.abs(e - Math.round(e)) < 1e-6) return `1e${Math.round(e)}`;
+  }
+  if (Math.abs(v) >= 1e5) return v.toExponential(2);
+  return String(+v.toPrecision(4));
+}
+
+const RAW_EDITABLE = new Set(["linear", "log10", "asinh"]);
+const LOG_PRESETS: [number, number][] = [[0, 6], [1, 6], [2, 6], [1, 7]];
+const SUP_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+
+function RangeMenu({
+  axis,
+  transform,
+  current,
+  onApply,
+  onClose,
+}: {
+  axis: "x" | "y";
+  transform: string;
+  current: [number, number];   // display units
+  onApply: (r: [number, number] | null) => void;   // null = default range
+  onClose: () => void;
+}) {
+  const raw = RAW_EDITABLE.has(transform);
+  const show = (d: number) => (raw ? fmtRaw(toRaw(d, transform), transform) : String(+d.toPrecision(4)));
+  const [lo, setLo] = useState(show(current[0]));
+  const [hi, setHi] = useState(show(current[1]));
+  const [err, setErr] = useState("");
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<() => void>(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    function onDown(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) closeRef.current();
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") closeRef.current();
+    }
+    const t = window.setTimeout(() => document.addEventListener("mousedown", onDown), 0);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(t);
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
+  function apply() {
+    const a = parseFloat(lo);
+    const b = parseFloat(hi);
+    const da = raw ? toDisplay(a, transform) : isFinite(a) ? a : null;
+    const db = raw ? toDisplay(b, transform) : isFinite(b) ? b : null;
+    if (da === null || db === null || da === db) {
+      setErr(transform === "log10" ? "Enter two different values > 0 (e.g. 10, 1e6)" : "Enter two different numbers");
+      return;
+    }
+    onApply(da < db ? [da, db] : [db, da]);
+    onClose();
+  }
+
+  return (
+    <div ref={ref} className={`axis-menu range-menu range-menu-${axis}`}>
+      <div className="axis-menu-head">
+        <span>{axis.toUpperCase()} range{raw ? "" : ` (${transform} units)`}</span>
+        <button className="icon-btn" title="Close" onClick={onClose}>✕</button>
+      </div>
+      <div className="range-inputs" onKeyDown={(e) => { if (e.key === "Enter") apply(); }}>
+        <input value={lo} onChange={(e) => setLo(e.target.value)} autoFocus aria-label="Minimum" />
+        <span className="muted">–</span>
+        <input value={hi} onChange={(e) => setHi(e.target.value)} aria-label="Maximum" />
+      </div>
+      {transform === "log10" && (
+        <div className="param-buttons range-presets">
+          {LOG_PRESETS.map(([a, b]) => (
+            <button key={`${a}-${b}`} className="seg" onClick={() => { onApply([a, b]); onClose(); }}>
+              10{SUP_DIGITS[a]}–10{SUP_DIGITS[b]}
+            </button>
+          ))}
+        </div>
+      )}
+      {err && <div className="range-err">{err}</div>}
+      <div className="range-actions">
+        <button className="link-btn" title="Back to the default range" onClick={() => { onApply(null); onClose(); }}>Reset</button>
+        <button className="seg active" onClick={apply}>Apply</button>
+      </div>
     </div>
   );
 }

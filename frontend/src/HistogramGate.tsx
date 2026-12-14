@@ -32,6 +32,7 @@ export function HistogramGate({
   shape,
   transform,
   xChannel,
+  label,
   width = 320,
   height = 300,
   onShapeChange,
@@ -42,6 +43,7 @@ export function HistogramGate({
   shape: GateShape | null;
   transform: string;
   xChannel: string;
+  label?: string;              // gate name (+ %) drawn above the band
   width?: number;
   height?: number;
   onShapeChange: (s: GateShape) => void;
@@ -190,6 +192,11 @@ export function HistogramGate({
       <line key="l2" x1={b} y1={PAD.top} x2={b} y2={PAD.top + plotH}
         stroke="#ffd166" strokeWidth={2} style={{ pointerEvents: "none" }} />
     );
+    if (label && !drag) {
+      overlay.push(
+        <text key="label" x={(a + b) / 2} y={PAD.top + 12} textAnchor="middle" className="gate-label">{label}</text>
+      );
+    }
     // Arrow marks an open-ended side (includes everything beyond the border).
     if (range.lo === null) {
       overlay.push(

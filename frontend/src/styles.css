@@ -292,3 +292,57 @@ button.seg.active {
   font-size: 12px;
   font-weight: 600;
 }
+
+/* Compact plot card */
+.plot-card-header { padding: 3px 6px; gap: 4px; }
+.plot-card-header .icon-btn { padding: 1px 4px; font-size: 13px; }
+.plot-card-controls.compact {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+}
+.plot-card-controls.compact select { padding: 2px 4px; font-size: 12px; max-width: 120px; }
+.plot-card-controls.compact select.ctl-sample { flex: 1; min-width: 90px; max-width: none; }
+.plot-card-controls.compact .param-buttons { gap: 2px; }
+button.seg.icon { padding: 1px 6px; font-size: 13px; line-height: 18px; }
+.plot-card .plot-area { padding: 4px 6px; }
+.gate-hint { margin: 0 0 2px; font-size: 11px; }
+.plot-footer { margin: 2px 0 0; font-size: 11px; }
+.export-controls { margin-top: 2px; }
+.gate-stats { margin-top: 4px; padding: 4px 6px; }
+.gate-stat-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 0; }
+.gate-stat-table { margin-top: 4px; }
+.gate-name-edit { width: 90px; padding: 1px 4px; }
+
+/* Gate name / % next to the gate */
+.gate-label {
+  fill: #ffd166;
+  font: 600 11px Arial, sans-serif;
+  paint-order: stroke;
+  stroke: rgba(11, 13, 18, 0.9);
+  stroke-width: 3px;
+  pointer-events: none;
+}
+
+/* Tick-label hot spots + range editor */
+.axis-hotspot.axis-ticks { cursor: text; }
+.range-menu { min-width: 190px; }
+.range-menu-x { left: 60px; bottom: 24px; }
+.range-menu-y { left: 48px; top: 40px; }
+.range-inputs { display: flex; align-items: center; gap: 4px; }
+.range-inputs input {
+  width: 72px;
+  padding: 3px 6px;
+  background: #11141a;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 12px;
+}
+.range-presets { margin-top: 6px; flex-wrap: wrap; }
+.range-presets button.seg { padding: 1px 6px; font-size: 11px; }
+.range-err { margin-top: 4px; color: var(--error); font-size: 11px; }
+.range-actions { margin-top: 6px; display: flex; justify-content: space-between; align-items: center; }
+.range-actions button.seg { padding: 2px 10px; font-size: 12px; }
