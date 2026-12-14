@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type SampleMeta } from "./api";
 import { PlotCard, type PlotSpec } from "./PlotCard";
-import type { Gate } from "./gates";
+import type { Gate, GateShape } from "./gates";
 
 // Manages a grid of plots and the central list of gates. Each plot references a
 // parent gate by id (or none); gates carry a running number ("Gate 1", ...).
@@ -47,13 +47,12 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
 
   // --- gate registry operations --------------------------------------
 
-  // Create or update the gate a plot owns. Each plot keeps at most one gate it
-  // "owns" (gateId stored on the spec). Returns the gate id.
-  function upsertGate(spec: PlotSpec, vertices: number[][]): string {
+  // Create or update the gate a plot owns (any shape). Returns the gate id.
+  function upsertGate(spec: PlotSpec, shape: GateShape): string {
     const existingId = spec.ownGateId ?? null;
     if (existingId) {
       setGates((prev) =>
-        prev.map((g) => (g.id === existingId ? { ...g, vertices } : g))
+        prev.map((g) => (g.id === existingId ? { ...g, ...shape } : g))
       );
       return existingId;
     }
@@ -61,13 +60,10 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
     setGateSeq(n);
     const id = `gate-${n}`;
     const gate: Gate = {
+      ...shape,
       id,
       name: `Gate ${n}`,
       sampleId: spec.sampleId,
-      x: spec.x!,
-      y: spec.y!,
-      transform: spec.transform,
-      vertices,
       parentId: spec.parentGateId,
     };
     setGates((prev) => [...prev, gate]);
@@ -161,7 +157,7 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
                 transforms={transforms}
                 onChange={(patch) => update(spec.pid, patch)}
                 onDelete={() => remove(spec.pid)}
-                onUpsertGate={(verts) => upsertGate(spec, verts)}
+                onUpsertGate={(shape) => upsertGate(spec, shape)}
                 onRenameGate={renameGate}
                 onCreateChild={() => createChild(spec)}
                 onArmDrag={() => setArmedPid(spec.pid)}

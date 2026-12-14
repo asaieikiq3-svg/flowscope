@@ -19,14 +19,14 @@ from typing import Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from flowscope.channels import group_by_detector
 from flowscope.analysis.compensation import auto_compensate
-from flowscope.analysis.gating import PolygonGate
 from flowscope.analysis.statistics import geometric_mfi, median_fluorescence
-from flowscope.analysis.transforms import apply_transform
-from .plotting import TRANSFORM_DEFAULTS, density, histogram1d, parent_mask
+from .gates import gate_mask, parent_mask
+from .plotting import TRANSFORM_DEFAULTS, density, histogram1d
 from .store import STORE
 
 app = FastAPI(title="FlowScope API", version="0.1.0")
@@ -79,11 +79,33 @@ class GroupUpdate(BaseModel):
     subgroup: Optional[str] = None
 
 
-class ParentGate(BaseModel):
+class GateSpec(BaseModel):
+    """A gate of any shape, in display (transformed) coordinates.
+
+    Only the fields relevant to ``kind`` are used; the rest are optional so one
+    model covers every shape (polygon/rectangle/ellipse/quadrant/range).
+    """
+    kind: str = "polygon"              # polygon|rectangle|ellipse|quadrant|range
     x: str
-    y: str
+    y: Optional[str] = None            # not needed for 1-D range gates
     transform: str = "logicle"
-    vertices: list[list[float]]
+    # polygon
+    vertices: Optional[list[list[float]]] = None
+    # rectangle / range
+    x_min: Optional[float] = None
+    x_max: Optional[float] = None
+    y_min: Optional[float] = None
+    y_max: Optional[float] = None
+    # ellipse
+    cx: Optional[float] = None
+    cy: Optional[float] = None
+    rx: Optional[float] = None
+    ry: Optional[float] = None
+    angle: Optional[float] = None
+    # quadrant
+    x_split: Optional[float] = None
+    y_split: Optional[float] = None
+    quadrant: Optional[str] = None
 
 
 class PlotRequest(BaseModel):
@@ -94,7 +116,7 @@ class PlotRequest(BaseModel):
     transform: str = "logicle"
     bins: int = 256
     compensate: bool = True
-    parent_gates: list[ParentGate] = []  # ancestor gates (gating tree)
+    parent_gates: list[GateSpec] = []  # ancestor gates (gating tree)
 
 
 class TransformInfo(BaseModel):
@@ -103,12 +125,9 @@ class TransformInfo(BaseModel):
 
 class GateStatsRequest(BaseModel):
     sample_id: str
-    x: str                              # raw channel (same as the plot's X)
-    y: str                              # raw channel (same as the plot's Y)
-    transform: str = "logicle"
+    gate: GateSpec                      # the gate to score (any shape)
     compensate: bool = True
-    vertices: list[list[float]]         # polygon vertices in DISPLAY (transformed) coords
-    parent_gates: list[ParentGate] = []  # ancestor gates; % is of the parent population
+    parent_gates: list[GateSpec] = []  # ancestor gates; % is of the parent population
 
 
 class ChannelStat(BaseModel):
@@ -116,6 +135,21 @@ class ChannelStat(BaseModel):
     label: str
     median: float
     geo_mean: float
+
+
+class ExportRequest(BaseModel):
+    sample_id: str
+    kind: str = "density"
+    x: str
+    y: Optional[str] = None
+    transform: str = "logicle"
+    compensate: bool = True
+    parent_gates: list[GateSpec] = []
+    gate: Optional[GateSpec] = None        # draw this gate outline, if given
+    fmt: str = "pdf"                        # pdf|svg|png|tiff
+    dpi: int = 600
+    show_axis_labels: bool = True
+    show_count: bool = True
 
 
 class GateStatsResponse(BaseModel):
@@ -211,7 +245,10 @@ def plot(req: PlotRequest) -> dict:
         raise HTTPException(status_code=400, detail=f"unknown channel {req.x!r}")
 
     # Restrict to events inside the parent gates (gating tree), if any.
-    mask = parent_mask(s, [g.model_dump() for g in req.parent_gates]) if req.parent_gates else None
+    mask = (
+        parent_mask(s, [g.model_dump() for g in req.parent_gates])
+        if req.parent_gates else None
+    )
 
     if req.kind == "histogram":
         data = histogram1d(s, req.x, transform=req.transform, bins=req.bins, mask=mask)
@@ -236,37 +273,33 @@ def gate_stats(req: GateStatsRequest) -> GateStatsResponse:
         raise HTTPException(status_code=404, detail="sample not found")
     if req.compensate:
         s = auto_compensate(s)
-    for ch in (req.x, req.y):
+
+    g = req.gate
+    channels = [g.x] + ([g.y] if g.y else [])
+    for ch in channels:
         if ch not in s.channel_names:
             raise HTTPException(status_code=400, detail=f"unknown channel {ch!r}")
-    if len(req.vertices) < 3:
-        raise HTTPException(status_code=400, detail="polygon needs >= 3 vertices")
-
-    params = TRANSFORM_DEFAULTS.get(req.transform, {})
-    tx = apply_transform(s.values(req.x), req.transform, **params)
-    ty = apply_transform(s.values(req.y), req.transform, **params)
 
     # Parent population = events inside all ancestor gates (whole sample if none).
     pmask = (
-        parent_mask(s, [g.model_dump() for g in req.parent_gates])
+        parent_mask(s, [pg.model_dump() for pg in req.parent_gates])
         if req.parent_gates else None
     )
     n_parent = int(pmask.sum()) if pmask is not None else int(s.n_events)
 
-    gate = PolygonGate(
-        x_channel=req.x, y_channel=req.y, name="polygon",
-        vertices=[(float(a), float(b)) for a, b in req.vertices],
-    )
-    mask = gate.contains(tx, ty)
+    try:
+        mask = gate_mask(s, g.model_dump())
+    except (KeyError, TypeError) as e:
+        raise HTTPException(status_code=400, detail=f"invalid gate: {e}") from e
     if pmask is not None:
         mask = mask & pmask
     n_in = int(mask.sum())
     percent = (100.0 * n_in / n_parent) if n_parent else 0.0
 
-    # MFI on the RAW values of the gated events, for each plotted channel.
+    # MFI on the RAW values of the gated events, for each gated channel.
     channel_stats: list[ChannelStat] = []
     if n_in > 0:
-        for ch in (req.x, req.y):
+        for ch in channels:
             vals = s.values(ch)[mask]
             channel_stats.append(
                 ChannelStat(
@@ -278,4 +311,51 @@ def gate_stats(req: GateStatsRequest) -> GateStatsResponse:
             )
     return GateStatsResponse(
         n_in=n_in, n_parent=n_parent, percent=percent, channel_stats=channel_stats,
+    )
+
+
+_MIME = {
+    "pdf": "application/pdf",
+    "svg": "image/svg+xml",
+    "png": "image/png",
+    "tiff": "image/tiff",
+}
+
+
+@app.post("/api/export")
+def export(req: ExportRequest) -> Response:
+    """Render a Nature-styled figure and return it as a downloadable file."""
+    from .export import export_figure
+
+    s = STORE.samples.get(req.sample_id)
+    if s is None:
+        raise HTTPException(status_code=404, detail="sample not found")
+    if req.compensate:
+        s = auto_compensate(s)
+    if req.x not in s.channel_names:
+        raise HTTPException(status_code=400, detail=f"unknown channel {req.x!r}")
+    if req.kind != "histogram" and (not req.y or req.y not in s.channel_names):
+        raise HTTPException(status_code=400, detail="density needs a valid y channel")
+    if req.fmt not in _MIME:
+        raise HTTPException(status_code=400, detail=f"unsupported format {req.fmt!r}")
+
+    data = export_figure(
+        sample=s,
+        kind=req.kind,
+        x=req.x,
+        y=req.y,
+        transform=req.transform,
+        parent_gates=[g.model_dump() for g in req.parent_gates],
+        gate=req.gate.model_dump() if req.gate else None,
+        fmt=req.fmt,
+        dpi=req.dpi,
+        x_label=STORE.channel_label(req.x),
+        y_label=STORE.channel_label(req.y) if req.y else "",
+        show_axis_labels=req.show_axis_labels,
+        show_count=req.show_count,
+    )
+    return Response(
+        content=data,
+        media_type=_MIME[req.fmt],
+        headers={"Content-Disposition": f'attachment; filename="flowscope_plot.{req.fmt}"'},
     )

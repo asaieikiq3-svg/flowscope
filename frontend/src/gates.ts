@@ -1,42 +1,73 @@
-// Central gate model (M3-b rework): gates live in one list, each with a stable
-// id and a user-facing number/name. Plots reference a parent gate by id, so
-// editing a gate's vertices is reflected everywhere it's used, and a plot can
-// switch which gate it references at any time.
+// Central gate model. Gates of any shape live in one list, each with a stable
+// id and a running number/name. Plots reference a parent gate by id, so editing
+// a gate is reflected everywhere, and a plot can switch its parent anytime.
 
-import type { ParentGate } from "./api";
+export type GateKind = "polygon" | "rectangle" | "ellipse" | "quadrant" | "range";
 
-export interface Gate {
-  id: string;             // stable unique id
-  name: string;           // "Gate 1", "Gate 2", ... (renameable)
-  sampleId: string;       // the sample it was drawn on
-  x: string;              // raw channel of the gate's X axis
-  y: string;              // raw channel of the gate's Y axis
-  transform: string;      // transform used when the gate was drawn
-  vertices: number[][];   // polygon vertices in display (transformed) coords
-  parentId: string | null; // this gate's own parent gate (for the tree)
+// Shape params are all in DISPLAY (transformed) coordinates.
+export interface GateShape {
+  kind: GateKind;
+  x: string;
+  y?: string;               // omitted for 1-D range gates
+  transform: string;
+  // polygon
+  vertices?: number[][];
+  // rectangle / range
+  x_min?: number;
+  x_max?: number;
+  y_min?: number;
+  y_max?: number;
+  // ellipse
+  cx?: number;
+  cy?: number;
+  rx?: number;
+  ry?: number;
+  angle?: number;
+  // quadrant
+  x_split?: number;
+  y_split?: number;
+  quadrant?: "UR" | "UL" | "LR" | "LL";
 }
 
-// Resolve a gate's full ancestor chain into the backend ParentGate[] shape,
-// ordered root-first. Guards against cycles.
-export function resolveChain(gates: Gate[], gateId: string | null): ParentGate[] {
+export interface Gate extends GateShape {
+  id: string;
+  name: string;             // "Gate 1", ... (renameable)
+  sampleId: string;
+  parentId: string | null;  // this gate's own parent (for the tree)
+}
+
+// The backend accepts the same shape fields; strip the registry-only fields.
+export function toBackendGate(g: GateShape): Record<string, unknown> {
+  const { kind, x, y, transform } = g;
+  const out: Record<string, unknown> = { kind, x, transform };
+  if (y) out.y = y;
+  for (const k of [
+    "vertices", "x_min", "x_max", "y_min", "y_max",
+    "cx", "cy", "rx", "ry", "angle", "x_split", "y_split", "quadrant",
+  ] as const) {
+    if (g[k] !== undefined) out[k] = g[k];
+  }
+  return out;
+}
+
+// Resolve a gate's ancestor chain into backend gate dicts, root-first.
+export function resolveChain(gates: Gate[], gateId: string | null): Record<string, unknown>[] {
   const byId = new Map(gates.map((g) => [g.id, g]));
-  const chain: ParentGate[] = [];
+  const chain: Record<string, unknown>[] = [];
   const seen = new Set<string>();
   let cur = gateId;
   while (cur) {
-    if (seen.has(cur)) break; // cycle guard
+    if (seen.has(cur)) break;
     seen.add(cur);
     const g = byId.get(cur);
     if (!g) break;
-    chain.push({ x: g.x, y: g.y, transform: g.transform, vertices: g.vertices });
+    chain.push(toBackendGate(g));
     cur = g.parentId;
   }
-  chain.reverse(); // root-first
+  chain.reverse();
   return chain;
 }
 
-// Is `candidateId` an ancestor of `gateId` (or the same)? Used to prevent a
-// plot/gate from selecting a parent that would create a cycle.
 export function isAncestorOrSelf(
   gates: Gate[],
   gateId: string | null,

@@ -62,12 +62,8 @@ export interface HistogramData {
 
 export type PlotData = DensityData | HistogramData;
 
-export interface ParentGate {
-  x: string;
-  y: string;
-  transform: string;
-  vertices: number[][];
-}
+// A gate of any shape, in display coordinates (matches backend GateSpec).
+export type BackendGate = Record<string, unknown>;
 
 export interface PlotRequest {
   sample_id: string;
@@ -77,7 +73,7 @@ export interface PlotRequest {
   transform: string;
   bins?: number;
   compensate?: boolean;
-  parent_gates?: ParentGate[];
+  parent_gates?: BackendGate[];
 }
 
 export const api = {
@@ -132,12 +128,9 @@ export const api = {
 
   async gateStats(req: {
     sample_id: string;
-    x: string;
-    y: string;
-    transform: string;
+    gate: BackendGate;
     compensate?: boolean;
-    vertices: number[][];
-    parent_gates?: ParentGate[];
+    parent_gates?: BackendGate[];
   }): Promise<GateStats> {
     return jsonOrThrow(
       await fetch("/api/gate/stats", {
@@ -146,6 +139,37 @@ export const api = {
         body: JSON.stringify(req),
       })
     );
+  },
+
+  // Request a Nature-styled figure; returns a Blob to download.
+  async exportFigure(req: {
+    sample_id: string;
+    kind: "density" | "histogram";
+    x: string;
+    y?: string;
+    transform: string;
+    parent_gates?: BackendGate[];
+    gate?: BackendGate;
+    fmt: string;
+    dpi?: number;
+    show_axis_labels?: boolean;
+    show_count?: boolean;
+  }): Promise<Blob> {
+    const res = await fetch("/api/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    });
+    if (!res.ok) {
+      let detail = res.statusText;
+      try {
+        detail = (await res.json()).detail ?? detail;
+      } catch {
+        /* ignore */
+      }
+      throw new Error(detail);
+    }
+    return res.blob();
   },
 };
 

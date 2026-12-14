@@ -3,13 +3,22 @@ import {
   api,
   type DensityData,
   type GateStats,
+  type HistogramData,
   type PlotData,
   type SampleMeta,
 } from "./api";
 import { ChannelPicker } from "./ChannelPicker";
 import { PlotCanvas } from "./PlotCanvas";
-import { DensityGatePlot, type Pt } from "./DensityGatePlot";
-import { type Gate, isAncestorOrSelf, resolveChain } from "./gates";
+import { GatePlot } from "./GatePlot";
+import { HistogramGate } from "./HistogramGate";
+import {
+  type Gate,
+  type GateKind,
+  type GateShape,
+  isAncestorOrSelf,
+  resolveChain,
+  toBackendGate,
+} from "./gates";
 
 export interface PlotSpec {
   pid: number;
@@ -18,9 +27,12 @@ export interface PlotSpec {
   x: string | null;
   y: string | null;
   transform: string;
-  parentGateId: string | null; // which gate this plot is gated on (or none)
-  ownGateId?: string | null;   // the gate this plot owns (drawn on it), if any
+  parentGateId: string | null;
+  ownGateId?: string | null;
+  gateTool?: GateKind;        // selected gate shape to draw
 }
+
+const DENSITY_TOOLS: GateKind[] = ["polygon", "rectangle", "ellipse", "quadrant"];
 
 export function PlotCard({
   spec,
@@ -40,7 +52,7 @@ export function PlotCard({
   transforms: string[];
   onChange: (patch: Partial<PlotSpec>) => void;
   onDelete: () => void;
-  onUpsertGate: (vertices: number[][]) => string;
+  onUpsertGate: (shape: GateShape) => string;
   onRenameGate: (id: string, name: string) => void;
   onCreateChild: () => void;
   onArmDrag: () => void;
@@ -50,14 +62,14 @@ export function PlotCard({
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(true);
 
-  const [gating, setGating] = useState(false);
-  const [polygon, setPolygon] = useState<Pt[]>([]);
-  const [closed, setClosed] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [shape, setShape] = useState<GateShape | null>(null);
+  const [completed, setCompleted] = useState(false);
   const [stats, setStats] = useState<GateStats | null>(null);
 
   const { sampleId, kind, x, y, transform, parentGateId } = spec;
+  const tool: GateKind = spec.gateTool ?? (kind === "histogram" ? "range" : "polygon");
 
-  // The ancestor chain from the referenced parent gate (root-first).
   const parentChain = resolveChain(gates, parentGateId);
   const chainKey = JSON.stringify(parentChain);
 
@@ -75,36 +87,30 @@ export function PlotCard({
       .then((d) => alive && setData(d))
       .catch((e) => alive && setErr((e as Error).message))
       .finally(() => alive && setBusy(false));
-    return () => {
-      alive = false;
-    };
+    return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sampleId, kind, x, y, transform, chainKey]);
 
-  // Reset the in-progress gate drawing if the data source changes.
   useEffect(() => {
     resetGate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sampleId, x, y, transform, chainKey]);
+  }, [sampleId, x, y, transform, chainKey, kind]);
 
   function resetGate() {
-    setPolygon([]);
-    setClosed(false);
+    setShape(null);
+    setCompleted(false);
     setStats(null);
   }
 
-  // When closed, register/update this plot's gate and (re)compute stats.
+  // When a gate is completed, register it and (re)compute stats.
   useEffect(() => {
-    if (!closed || polygon.length < 3 || !x || !y) return;
-    onUpsertGate(polygon.map((p) => [p.x, p.y]));
+    if (!completed || !shape) return;
+    onUpsertGate(shape);
     const handle = setTimeout(() => {
       api
         .gateStats({
           sample_id: sampleId,
-          x,
-          y,
-          transform,
-          vertices: polygon.map((p) => [p.x, p.y]),
+          gate: toBackendGate(shape),
           parent_gates: parentChain,
         })
         .then(setStats)
@@ -112,13 +118,11 @@ export function PlotCard({
     }, 150);
     return () => clearTimeout(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [closed, polygon, sampleId, x, y, transform, chainKey]);
+  }, [completed, shape, sampleId, chainKey]);
 
   const sample = samples.find((s) => s.id === sampleId);
   const ownGate = gates.find((g) => g.id === spec.ownGateId);
 
-  // Gates that can be chosen as this plot's parent: same sample, and not a
-  // descendant of this plot's own gate (would create a cycle).
   const parentOptions = gates.filter(
     (g) =>
       g.sampleId === sampleId &&
@@ -139,15 +143,13 @@ export function PlotCard({
             </span>
           )}
         </span>
-        {kind === "density" && (
-          <button
-            className={gating ? "icon-btn active" : "icon-btn"}
-            title={gating ? "Finish editing gate" : "Draw polygon gate"}
-            onClick={() => setGating(!gating)}
-          >
-            ✏️
-          </button>
-        )}
+        <button
+          className={editing ? "icon-btn active" : "icon-btn"}
+          title={editing ? "Finish editing gate" : "Draw gate"}
+          onClick={() => setEditing(!editing)}
+        >
+          ✏️
+        </button>
         <button className="icon-btn" title="Settings" onClick={() => setOpen(!open)}>⚙</button>
         <button className="icon-btn danger" title="Delete" onClick={onDelete}>🗑</button>
       </div>
@@ -162,7 +164,6 @@ export function PlotCard({
             ))}
           </select>
 
-          {/* Parent gate selector: change which gate this plot is gated on. */}
           <div className="control">
             <label className="muted">Parent gate</label>
             <select
@@ -190,47 +191,92 @@ export function PlotCard({
               </select>
             </div>
           </div>
+
+          {/* Gate shape selector (density only; histogram uses range). */}
+          {kind === "density" && (
+            <div className="control">
+              <label className="muted">Gate shape</label>
+              <div className="param-buttons">
+                {DENSITY_TOOLS.map((t) => (
+                  <button
+                    key={t}
+                    className={tool === t ? "seg active" : "seg"}
+                    onClick={() => { onChange({ gateTool: t }); resetGate(); }}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       <div className="plot-area">
         {err && <div className="banner error">Error: {err}</div>}
         {busy && <p className="muted">Rendering…</p>}
+
         {data && !busy && data.kind === "histogram" && (
-          <PlotCanvas data={data} width={320} height={300} />
-        )}
-        {data && !busy && data.kind === "density" && (
           <>
-            {gating && (
+            {editing && (
               <div className="gate-hint muted">
-                {closed
-                  ? "Gate closed. Drag vertices to edit."
-                  : "Click to add points. Click the first point (or double-click) to close."}
-                {" "}
-                {!closed && polygon.length >= 3 && (
-                  <button className="link-btn" onClick={() => setClosed(true)}>close gate</button>
-                )}
-                {" "}
-                <button className="link-btn" onClick={resetGate}>reset</button>
+                Drag across the histogram to set a range. Drag the edges to adjust.
+                {" "}<button className="link-btn" onClick={resetGate}>reset</button>
               </div>
             )}
-            {gating || polygon.length > 0 ? (
-              <DensityGatePlot
+            <HistogramGate
+              data={data as HistogramData}
+              editing={editing}
+              shape={shape}
+              transform={transform}
+              xChannel={x ?? ""}
+              onShapeChange={setShape}
+              onFinish={() => setCompleted(true)}
+            />
+          </>
+        )}
+
+        {data && !busy && data.kind === "density" && (
+          <>
+            {editing && (
+              <div className="gate-hint muted">
+                {tool === "polygon"
+                  ? "Click to add points; click the first point (or double-click) to close."
+                  : tool === "quadrant"
+                  ? "Click to place the crosshair."
+                  : "Drag to draw; drag the handle to resize."}
+                {" "}<button className="link-btn" onClick={resetGate}>reset</button>
+              </div>
+            )}
+            {editing || shape ? (
+              <GatePlot
                 data={data as DensityData}
-                polygon={polygon}
-                closed={closed}
-                readOnly={!gating}
-                onPolygonChange={setPolygon}
-                onClose={() => setClosed(true)}
+                tool={tool}
+                shape={shape}
+                editing={editing}
+                transform={transform}
+                xChannel={x ?? ""}
+                yChannel={y ?? ""}
+                onShapeChange={setShape}
+                onFinish={() => setCompleted(true)}
               />
             ) : (
               <PlotCanvas data={data} width={320} height={300} />
             )}
           </>
         )}
+
         {data && <p className="muted">{data.n.toLocaleString()} events</p>}
 
-        {closed && stats && (
+        {data && x && (kind === "histogram" || y) && (
+          <ExportControls
+            spec={spec}
+            parentGates={parentChain}
+            ownGate={ownGate}
+          />
+        )}
+
+        {completed && stats && (
           <div className="gate-stats">
             {ownGate && (
               <div className="gate-name-row">
@@ -242,15 +288,12 @@ export function PlotCard({
                 />
               </div>
             )}
+            {/* stats body continues below */}
             <div className="gate-stat-line">
               <b>{stats.n_in.toLocaleString()}</b> / {stats.n_parent.toLocaleString()} events
               (<b>{stats.percent.toFixed(2)}%</b> of parent)
               {" "}
-              <button
-                className="link-btn"
-                title="Open a new plot gated on this population"
-                onClick={onCreateChild}
-              >
+              <button className="link-btn" title="Open a new plot gated on this population" onClick={onCreateChild}>
                 ↳ create child plot
               </button>
             </div>
@@ -271,6 +314,95 @@ export function PlotCard({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+
+// Nature-quality export for one plot: pick format, toggle axis labels / count,
+// optionally include the drawn gate outline, then download.
+function ExportControls({
+  spec,
+  parentGates,
+  ownGate,
+}: {
+  spec: PlotSpec;
+  parentGates: Record<string, unknown>[];
+  ownGate?: Gate;
+}) {
+  const [open, setOpen] = useState(false);
+  const [fmt, setFmt] = useState("pdf");
+  const [axisLabels, setAxisLabels] = useState(true);
+  const [count, setCount] = useState(true);
+  const [withGate, setWithGate] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  async function download() {
+    if (!spec.x) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const blob = await api.exportFigure({
+        sample_id: spec.sampleId,
+        kind: spec.kind,
+        x: spec.x,
+        y: spec.y ?? undefined,
+        transform: spec.transform,
+        parent_gates: parentGates,
+        gate: withGate && ownGate ? toBackendGate(ownGate) : undefined,
+        fmt,
+        show_axis_labels: axisLabels,
+        show_count: count,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `flowscope_plot.${fmt}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="export-controls">
+      <button className="link-btn" onClick={() => setOpen(!open)}>
+        {open ? "▾" : "▸"} Export figure (Nature style)
+      </button>
+      {open && (
+        <div className="export-body">
+          <div className="export-row">
+            <label className="muted">Format</label>
+            <select value={fmt} onChange={(e) => setFmt(e.target.value)}>
+              {["pdf", "svg", "png", "tiff"].map((f) => (
+                <option key={f} value={f}>{f.toUpperCase()}</option>
+              ))}
+            </select>
+          </div>
+          <label className="export-check">
+            <input type="checkbox" checked={axisLabels} onChange={(e) => setAxisLabels(e.target.checked)} />
+            Axis labels
+          </label>
+          <label className="export-check">
+            <input type="checkbox" checked={count} onChange={(e) => setCount(e.target.checked)} />
+            Count / colorbar label
+          </label>
+          {ownGate && (
+            <label className="export-check">
+              <input type="checkbox" checked={withGate} onChange={(e) => setWithGate(e.target.checked)} />
+              Draw gate outline
+            </label>
+          )}
+          <button className="seg" onClick={download} disabled={busy}>
+            {busy ? "Rendering…" : "⬇ Download"}
+          </button>
+          {err && <div className="banner error">Error: {err}</div>}
+        </div>
+      )}
     </div>
   );
 }

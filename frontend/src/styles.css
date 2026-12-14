@@ -223,3 +223,19 @@ button.seg.active {
   color: var(--text);
   font-weight: 600;
 }
+
+/* Export (D) */
+.export-controls { margin-top: 8px; }
+.export-body {
+  margin-top: 6px;
+  padding: 8px;
+  background: #11141a;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.export-row { display: flex; align-items: center; gap: 8px; }
+.export-check { display: flex; align-items: center; gap: 6px; color: var(--text); }

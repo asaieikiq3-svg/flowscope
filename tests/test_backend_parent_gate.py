@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from backend.plotting import parent_mask
+from backend.gates import parent_mask
 from flowscope.io.sample import Channel, Sample
 
 
