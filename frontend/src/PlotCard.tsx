@@ -37,6 +37,7 @@ export interface PlotSpec {
 }
 
 const DENSITY_TOOLS: GateKind[] = ["polygon", "rectangle", "ellipse", "quadrant"];
+const fmtMfi = (v: number) => (Math.abs(v) >= 1e4 ? v.toExponential(2) : v.toFixed(1));
 const TOOL_ICON: Record<string, string> = { polygon: "⬠", rectangle: "▭", ellipse: "◯", quadrant: "✚" };
 
 // Default view when the user has not zoomed. A log10 histogram would otherwise
@@ -80,8 +81,10 @@ export function PlotCard({
   onRenameGate,
   onCreateChild,
   headerDragProps,
+  rev = 0,
 }: {
   spec: PlotSpec;
+  rev?: number;   // bumped when labels change (marker rename) to refetch
   samples: SampleMeta[];
   gates: Gate[];
   transforms: string[];
@@ -161,15 +164,17 @@ export function PlotCard({
     }, 80);
     return () => { alive = false; clearTimeout(handle); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sampleId, kind, x, y, transform, chainKey, viewKey]);
+  }, [sampleId, kind, x, y, transform, chainKey, viewKey, rev]);
 
-  // Reset this plot's own gate only when its own axes/sample change. Editing a
+  // Reset this plot's own gate only when its own axes change. Editing a
   // PARENT gate (chainKey) must not wipe the child's gate; its stats are
   // recomputed by the stats effect below instead.
+  // Switching SAMPLE keeps the gate (FlowJo-style: the same gate is applied to
+  // every sample) and the stats effect recomputes it for the new sample.
   useEffect(() => {
     resetGate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sampleId, x, y, transform, kind]);
+  }, [x, y, transform, kind]);
 
   function resetGate() {
     setShape(null);
@@ -203,9 +208,9 @@ export function PlotCard({
       ? `${ownGate.name}${stats ? `  ${stats.percent.toFixed(1)}%` : ""}`
       : undefined;
 
+  // Gates are shared by all samples, so any gate can be a parent.
   const parentOptions = gates.filter(
     (g) =>
-      g.sampleId === sampleId &&
       g.id !== spec.ownGateId &&
       !(spec.ownGateId && isAncestorOrSelf(gates, g.parentId, spec.ownGateId))
   );
@@ -247,18 +252,11 @@ export function PlotCard({
       {open && (
         <div className="plot-card-controls compact">
           {/* Switching sample keeps the zoom, so samples can be compared at the same range. */}
-          <select
-            className="ctl-sample"
-            title="Sample"
+          <SampleSelect
+            samples={samples}
             value={sampleId}
-            onChange={(e) => onChange({ sampleId: e.target.value })}
-          >
-            {samples.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name} [{s.group ?? "—"}] {s.origin ? `(${s.origin})` : ""}
-              </option>
-            ))}
-          </select>
+            onChange={(sid) => onChange({ sampleId: sid })}
+          />
           <select
             title="Parent gate (population to plot)"
             value={parentGateId ?? ""}
@@ -403,6 +401,12 @@ export function PlotCard({
               </span>
             )}
             {spec.view ? " · zoomed" : ""}
+            {data.kind === "histogram" && data.median != null && (
+              <span className="pop-mfi" title="MFI of the plotted population (inside the parent gates), raw values">
+                {" "}· MFI med <b>{fmtMfi(data.median)}</b>
+                {data.geo_mean != null && <> / geo <b>{fmtMfi(data.geo_mean)}</b></>}
+              </span>
+            )}
           </p>
         )}
 
@@ -710,6 +714,50 @@ function RangeMenu({
         <button className="link-btn" title="Back to the default range" onClick={() => { onApply(null); onClose(); }}>Reset</button>
         <button className="seg active" onClick={apply}>Apply</button>
       </div>
+    </div>
+  );
+}
+
+
+// Sample dropdown grouped by origin / group, with ◀ ▶ to step through samples.
+function SampleSelect({
+  samples,
+  value,
+  onChange,
+}: {
+  samples: SampleMeta[];
+  value: string;
+  onChange: (sid: string) => void;
+}) {
+  const sections = new Map<string, SampleMeta[]>();
+  for (const s of samples) {
+    const key = `${s.origin ?? "—"} / ${s.group ?? "ungrouped"}`;
+    if (!sections.has(key)) sections.set(key, []);
+    sections.get(key)!.push(s);
+  }
+  // Step in the same order as the dropdown shows.
+  const ordered = [...sections.values()].flat();
+  const idx = ordered.findIndex((s) => s.id === value);
+  const step = (d: number) => {
+    if (ordered.length === 0) return;
+    const i = idx < 0 ? 0 : (idx + d + ordered.length) % ordered.length;
+    onChange(ordered[i].id);
+  };
+  return (
+    <div className="sample-select">
+      <button className="seg icon" title="Previous sample" onClick={() => step(-1)}>◀</button>
+      <select className="ctl-sample" title="Sample" value={value} onChange={(e) => onChange(e.target.value)}>
+        {[...sections.entries()].map(([key, items]) => (
+          <optgroup key={key} label={key}>
+            {items.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}{s.subgroup ? ` · ${s.subgroup}` : ""}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      <button className="seg icon" title="Next sample" onClick={() => step(1)}>▶</button>
     </div>
   );
 }

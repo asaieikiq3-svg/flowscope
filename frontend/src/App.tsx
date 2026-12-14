@@ -1,16 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type SampleMeta } from "./api";
 import { SampleTree } from "./SampleTree";
+import { SampleManager } from "./SampleManager";
 import { PlotPanel } from "./PlotPanel";
 
-// M1 shell: load data by local path, then show samples grouped by origin/group
-// in a collapsible tree (fixing the "sample list is hard to read" complaint).
+// Layout: compact load bar on top, an optional "Manage samples" section
+// (groups / subgroups / markers), then a sample browser sidebar next to the
+// plot grid. Clicking a sample in the sidebar shows it in every plot.
 export function App() {
   const [path, setPath] = useState("");
   const [samples, setSamples] = useState<SampleMeta[]>([]);
   const [status, setStatus] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [backendOk, setBackendOk] = useState<boolean | null>(null);
+  const [manageOpen, setManageOpen] = useState(false);
+  // n increments on every pick so re-clicking the same sample re-syncs plots.
+  const [active, setActive] = useState<{ id: string; n: number } | null>(null);
+  const [labelsRev, setLabelsRev] = useState(0);
 
   // Check the backend is reachable at startup.
   useEffect(() => {
@@ -43,6 +49,10 @@ export function App() {
     }
   }
 
+  function pick(id: string) {
+    setActive((prev) => ({ id, n: (prev?.n ?? 0) + 1 }));
+  }
+
   const totalEvents = useMemo(
     () => samples.reduce((a, s) => a + s.n_events, 0),
     [samples]
@@ -52,18 +62,7 @@ export function App() {
     <div className="app">
       <header>
         <h1>FlowScope</h1>
-        <span className="tagline">The strongest FlowJo — local, React + Python</span>
-      </header>
-
-      {backendOk === false && (
-        <div className="banner error">
-          Backend not reachable. Is the Python API running on port 8000?
-        </div>
-      )}
-
-      <section className="panel">
-        <h2>Load data</h2>
-        <div className="row">
+        <div className="load-bar">
           <input
             type="text"
             placeholder="C:\\Lab\\data  or  C:\\Lab\\experiment.atx"
@@ -74,21 +73,45 @@ export function App() {
           <button onClick={onLoad} disabled={loading || backendOk === false}>
             {loading ? "Loading…" : "Load"}
           </button>
+          <button
+            className={manageOpen ? "seg active" : "seg"}
+            onClick={() => setManageOpen(!manageOpen)}
+            disabled={samples.length === 0}
+            title="Groups, subgroups and marker names"
+          >
+            ⚙ Manage samples
+          </button>
         </div>
-        {status && <p className="status">{status}</p>}
-      </section>
+        <span className="muted">
+          {samples.length} samples · {totalEvents.toLocaleString()} events
+          {status && ` · ${status}`}
+        </span>
+      </header>
 
-      <section className="panel">
-        <h2>
-          Samples <span className="muted">({samples.length} samples, {totalEvents.toLocaleString()} events)</span>
-        </h2>
-        <SampleTree samples={samples} onChanged={refresh} />
-      </section>
+      {backendOk === false && (
+        <div className="banner error">
+          Backend not reachable. Is the Python API running on port 8000?
+        </div>
+      )}
 
-      <section className="panel">
-        <h2>Plot</h2>
-        <PlotPanel samples={samples} />
-      </section>
+      {manageOpen && samples.length > 0 && (
+        <section className="panel">
+          <SampleManager
+            samples={samples}
+            onChanged={refresh}
+            onLabelsChanged={() => setLabelsRev((r) => r + 1)}
+          />
+        </section>
+      )}
+
+      <div className="workspace">
+        <aside className="panel sidebar">
+          <SampleTree samples={samples} activeId={active?.id ?? null} onPick={pick} />
+        </aside>
+        <section className="panel main">
+          <PlotPanel samples={samples} activeSample={active} rev={labelsRev} />
+        </section>
+      </div>
     </div>
   );
 }

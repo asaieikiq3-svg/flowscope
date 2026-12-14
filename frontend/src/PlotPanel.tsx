@@ -3,10 +3,23 @@ import { api, type SampleMeta } from "./api";
 import { PlotCard, type PlotSpec } from "./PlotCard";
 import type { Gate, GateShape } from "./gates";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { StatsPanel } from "./StatsPanel";
 
 // Manages a grid of plots and the central list of gates. Each plot references a
 // parent gate by id (or none); gates carry a running number ("Gate 1", ...).
-export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
+//
+// Gates are shared by all samples (FlowJo-style). Picking a sample in the
+// sample browser (activeSample) switches every plot to it, so the whole gating
+// tree is re-applied and the stats/MFI are recomputed for that sample.
+export function PlotPanel({
+  samples,
+  activeSample,
+  rev = 0,
+}: {
+  samples: SampleMeta[];
+  activeSample: { id: string; n: number } | null;   // n changes on every pick
+  rev?: number;
+}) {
   const [specs, setSpecs] = useState<PlotSpec[]>([]);
   const [gates, setGates] = useState<Gate[]>([]);
   const [transforms, setTransforms] = useState<string[]>(["logicle"]);
@@ -15,10 +28,17 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
   const [gateSeq, setGateSeq] = useState(0); // gate number counter
   const [dragId, setDragId] = useState<number | null>(null);
   const [overPid, setOverPid] = useState<number | null>(null); // drop target highlight
+  const [statsOpen, setStatsOpen] = useState(false);
 
   useEffect(() => {
     api.transforms().then((r) => setTransforms(r.transforms)).catch(() => {});
   }, []);
+
+  // Sample picked in the browser -> show it in every plot.
+  useEffect(() => {
+    if (!activeSample) return;
+    setSpecs((prev) => prev.map((s) => (s.sampleId === activeSample.id ? s : { ...s, sampleId: activeSample.id })));
+  }, [activeSample]);
 
   function addPlot(kind: "density" | "histogram") {
     if (samples.length === 0) return;
@@ -28,7 +48,7 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
       ...prev,
       {
         pid,
-        sampleId: samples[0].id,
+        sampleId: activeSample?.id ?? samples[0].id,
         kind,
         x: null,   // filled with defaults by PlotCard (FSC/SSC or first fluor)
         y: null,
@@ -123,6 +143,13 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
         <span className="muted">Add:</span>
         <button className="seg" onClick={() => addPlot("density")}>➕ Density</button>
         <button className="seg" onClick={() => addPlot("histogram")}>➕ Histogram</button>
+        <button
+          className={statsOpen ? "seg active" : "seg"}
+          title="Compare % / count / MFI of a gate between groups"
+          onClick={() => setStatsOpen(!statsOpen)}
+        >
+          📊 Group stats
+        </button>
         <span className="spacer" />
         <label className="muted">Columns</label>
         <select value={cols} onChange={(e) => setCols(Number(e.target.value))}>
@@ -131,6 +158,14 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
           ))}
         </select>
       </div>
+
+      {statsOpen && (
+        <div className="stats-box">
+          <ErrorBoundary>
+            <StatsPanel samples={samples} gates={gates} />
+          </ErrorBoundary>
+        </div>
+      )}
 
       {specs.length === 0 ? (
         <p className="muted">No plots yet. Click ➕ Density or ➕ Histogram to add one.</p>
@@ -172,6 +207,7 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
                   onUpsertGate={(shape) => upsertGate(spec, shape)}
                   onRenameGate={renameGate}
                   onCreateChild={() => createChild(spec)}
+                  rev={rev}
                   headerDragProps={{
                     draggable: true,
                     onDragStart: (e) => {

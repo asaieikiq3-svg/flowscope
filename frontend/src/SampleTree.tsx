@@ -1,22 +1,37 @@
 import { useState } from "react";
-import { api, type SampleMeta } from "./api";
+import type { SampleMeta } from "./api";
 
-// Collapsible tree: Origin (folder / .atx) -> Group -> samples. This is the
-// readable grouping the Streamlit list lacked.
+// Sample browser (left sidebar): search box, ◀ ▶ stepping, and a collapsible
+// Origin (folder / .atx) -> Group -> sample tree. Clicking a sample shows it in
+// every plot (the gates are shared, so the whole gating is re-applied).
+
+export function matchesQuery(s: SampleMeta, q: string): boolean {
+  if (!q) return true;
+  const hay = [s.name, s.group, s.subgroup, s.origin].filter(Boolean).join(" ").toLowerCase();
+  // Every space-separated word must match (e.g. "day3 ctrl").
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+}
+
 export function SampleTree({
   samples,
-  onChanged,
+  activeId,
+  onPick,
 }: {
   samples: SampleMeta[];
-  onChanged: () => void;
+  activeId: string | null;
+  onPick: (sid: string) => void;
 }) {
+  const [query, setQuery] = useState("");
+
   if (samples.length === 0) {
     return <p className="muted">No samples loaded yet.</p>;
   }
 
-  // Group by origin, then by group.
+  const visible = samples.filter((s) => matchesQuery(s, query));
+
+  // Group by origin, then by group (first-seen order).
   const byOrigin = new Map<string, Map<string, SampleMeta[]>>();
-  for (const s of samples) {
+  for (const s of visible) {
     const origin = s.origin ?? "—";
     const group = s.group ?? "ungrouped";
     if (!byOrigin.has(origin)) byOrigin.set(origin, new Map());
@@ -24,12 +39,46 @@ export function SampleTree({
     if (!g.has(group)) g.set(group, []);
     g.get(group)!.push(s);
   }
+  // Same order as displayed, for ◀ ▶ and arrow keys.
+  const ordered = [...byOrigin.values()].flatMap((g) => [...g.values()].flat());
+
+  function step(d: number) {
+    if (ordered.length === 0) return;
+    const i = ordered.findIndex((s) => s.id === activeId);
+    const next = i < 0 ? 0 : (i + d + ordered.length) % ordered.length;
+    onPick(ordered[next].id);
+  }
 
   return (
-    <div className="tree">
-      {[...byOrigin.entries()].map(([origin, groups]) => (
-        <OriginNode key={origin} origin={origin} groups={groups} onChanged={onChanged} />
-      ))}
+    <div
+      className="sample-browser"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if ((e.target as HTMLElement).tagName === "INPUT") return;
+        if (e.key === "ArrowDown") { e.preventDefault(); step(1); }
+        if (e.key === "ArrowUp") { e.preventDefault(); step(-1); }
+      }}
+    >
+      <div className="browser-search">
+        <input
+          type="text"
+          placeholder="Search name / group / folder"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <button className="seg icon" title="Previous sample (↑)" onClick={() => step(-1)}>▲</button>
+        <button className="seg icon" title="Next sample (↓)" onClick={() => step(1)}>▼</button>
+      </div>
+      <div className="muted browser-count">
+        {visible.length === samples.length ? `${samples.length} samples` : `${visible.length} / ${samples.length} shown`}
+        {" · click to show in all plots"}
+      </div>
+      <div className="tree">
+        {[...byOrigin.entries()].map(([origin, groups]) => (
+          <OriginNode key={origin} origin={origin} groups={groups} activeId={activeId} onPick={onPick} />
+        ))}
+        {visible.length === 0 && <p className="muted">No match.</p>}
+      </div>
     </div>
   );
 }
@@ -37,11 +86,13 @@ export function SampleTree({
 function OriginNode({
   origin,
   groups,
-  onChanged,
+  activeId,
+  onPick,
 }: {
   origin: string;
   groups: Map<string, SampleMeta[]>;
-  onChanged: () => void;
+  activeId: string | null;
+  onPick: (sid: string) => void;
 }) {
   const [open, setOpen] = useState(true);
   const count = [...groups.values()].reduce((a, v) => a + v.length, 0);
@@ -54,7 +105,7 @@ function OriginNode({
       </div>
       {open &&
         [...groups.entries()].map(([group, items]) => (
-          <GroupNode key={group} group={group} items={items} onChanged={onChanged} />
+          <GroupNode key={group} group={group} items={items} activeId={activeId} onPick={onPick} />
         ))}
     </div>
   );
@@ -63,11 +114,13 @@ function OriginNode({
 function GroupNode({
   group,
   items,
-  onChanged,
+  activeId,
+  onPick,
 }: {
   group: string;
   items: SampleMeta[];
-  onChanged: () => void;
+  activeId: string | null;
+  onPick: (sid: string) => void;
 }) {
   const [open, setOpen] = useState(true);
   return (
@@ -78,39 +131,20 @@ function GroupNode({
         <span className="muted">({items.length})</span>
       </div>
       {open && (
-        <table className="samples">
-          <tbody>
-            {items.map((s) => (
-              <SampleRow key={s.id} s={s} onChanged={onChanged} />
-            ))}
-          </tbody>
-        </table>
+        <ul className="sample-list">
+          {items.map((s) => (
+            <li
+              key={s.id}
+              className={s.id === activeId ? "sample-item active" : "sample-item"}
+              title={`${s.name} — ${s.n_events.toLocaleString()} events`}
+              onClick={() => onPick(s.id)}
+            >
+              <span className="sample-name">{s.name}</span>
+              {s.subgroup && <span className="sub-badge">{s.subgroup}</span>}
+            </li>
+          ))}
+        </ul>
       )}
     </div>
-  );
-}
-
-function SampleRow({ s, onChanged }: { s: SampleMeta; onChanged: () => void }) {
-  const [group, setGroup] = useState(s.group ?? "");
-  async function commit() {
-    if (group !== (s.group ?? "")) {
-      await api.setGroup(s.id, { group });
-      onChanged();
-    }
-  }
-  return (
-    <tr>
-      <td className="sample-name">{s.name}</td>
-      <td className="muted">{s.n_events.toLocaleString()} ev</td>
-      <td>
-        <input
-          className="group-edit"
-          value={group}
-          onChange={(e) => setGroup(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => e.key === "Enter" && commit()}
-        />
-      </td>
-    </tr>
   );
 }

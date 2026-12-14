@@ -8,6 +8,9 @@ M1 endpoints:
     GET  /api/samples                 -> all loaded samples (meta + grouping)
     GET  /api/samples/{sid}/channels  -> channels for one sample (2-step picker)
     POST /api/samples/{sid}/group     -> set a sample's group/subgroup
+    POST /api/samples/bulk_group      -> set group/subgroup on many samples
+    GET  /api/markers                 -> detectors with fluor + marker names
+    POST /api/markers                 -> rename a detector's marker
 
 The frontend (React) is served separately by Vite in dev; CORS is open to
 localhost dev ports.
@@ -15,6 +18,7 @@ localhost dev ports.
 
 from __future__ import annotations
 
+import math
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
@@ -233,9 +237,68 @@ def set_group(sid: str, upd: GroupUpdate) -> SampleMeta:
     )
 
 
+class BulkGroupUpdate(BaseModel):
+    ids: list[str]
+    group: Optional[str] = None      # None = leave unchanged
+    subgroup: Optional[str] = None   # None = leave unchanged; "" = clear
+
+
+@app.post("/api/samples/bulk_group", response_model=list[SampleMeta])
+def bulk_group(upd: BulkGroupUpdate) -> list[SampleMeta]:
+    """Set group and/or subgroup on many samples at once (bulk assignment)."""
+    out: list[SampleMeta] = []
+    for sid in upd.ids:
+        out.append(set_group(sid, GroupUpdate(group=upd.group, subgroup=upd.subgroup)))
+    return out
+
+
+class MarkerInfo(BaseModel):
+    detector: str
+    fluor: str
+    marker: str
+    label: str
+
+
+class MarkerUpdate(BaseModel):
+    detector: str
+    marker: str
+
+
+def _marker_info(det: str) -> MarkerInfo:
+    return MarkerInfo(
+        detector=det,
+        fluor=STORE.fluor_names.get(det, ""),
+        marker=STORE.marker_names.get(det, ""),
+        label=STORE.detector_label(det),
+    )
+
+
+@app.get("/api/markers", response_model=list[MarkerInfo])
+def list_markers() -> list[MarkerInfo]:
+    """Every detector seen in the loaded samples, with its marker name."""
+    dets: dict[str, None] = {}
+    for s in STORE.samples.values():
+        for det in group_by_detector(s.channel_names):
+            dets.setdefault(det, None)
+    return [_marker_info(d) for d in dets]
+
+
+@app.post("/api/markers", response_model=MarkerInfo)
+def set_marker(upd: MarkerUpdate) -> MarkerInfo:
+    """Rename the marker (molecule) shown for a detector, e.g. BL1 -> CD4."""
+    # Keep an explicit "" so a cleared name is not re-filled on the next load.
+    STORE.marker_names[upd.detector] = upd.marker.strip()
+    return _marker_info(upd.detector)
+
+
 @app.get("/api/transforms", response_model=TransformInfo)
 def transforms() -> TransformInfo:
     return TransformInfo(transforms=list(TRANSFORM_DEFAULTS.keys()))
+
+
+def _finite(v: Optional[float]) -> Optional[float]:
+    """JSON-safe float: NaN/inf (e.g. MFI of an empty population) -> None."""
+    return float(v) if (v is not None and math.isfinite(v)) else None
 
 
 @app.post("/api/plot")
@@ -262,6 +325,13 @@ def plot(req: PlotRequest) -> dict:
         )
         data["x_label"] = STORE.channel_label(req.x)
         data["kind"] = "histogram"
+        # MFI of the whole plotted population (inside the parent gates), on raw
+        # values, so a histogram gated on e.g. Gate 2 always reports its MFI.
+        raw = s.values(req.x)
+        if mask is not None:
+            raw = raw[mask]
+        data["median"] = _finite(median_fluorescence(raw)) if raw.size else None
+        data["geo_mean"] = _finite(geometric_mfi(raw)) if raw.size else None
         return data
 
     # density (default)
@@ -308,10 +378,6 @@ def gate_stats(req: GateStatsRequest) -> GateStatsResponse:
     percent = (100.0 * n_in / n_parent) if n_parent else 0.0
 
     # MFI on the RAW values of the gated events, for each gated channel.
-    def _finite(v: float) -> Optional[float]:
-        import math
-        return v if (v is not None and math.isfinite(v)) else None
-
     channel_stats: list[ChannelStat] = []
     if n_in > 0:
         for ch in channels:
@@ -326,6 +392,114 @@ def gate_stats(req: GateStatsRequest) -> GateStatsResponse:
             )
     return GateStatsResponse(
         n_in=n_in, n_parent=n_parent, percent=percent, channel_stats=channel_stats,
+    )
+
+
+class GroupStatsRequest(BaseModel):
+    gate_chain: list[GateSpec] = []      # root -> target gate; [] = all events
+    channel: Optional[str] = None        # channel for MFI metrics
+    metric: str = "percent_parent"       # see backend.stats.METRICS
+    group_by: str = "group"              # group | subgroup | group+subgroup
+    groups: Optional[list[str]] = None   # groups to include, in this order
+    sample_ids: Optional[list[str]] = None
+    parametric: bool = True
+    equal_var: bool = False
+    compensate: bool = True
+    fmt: str = "pdf"                     # figure endpoint only
+    title: str = ""                      # figure y label prefix (e.g. gate name)
+
+
+def _group_stats(req: GroupStatsRequest) -> dict:
+    from .stats import METRICS, compare, group_key, sample_row
+
+    if req.metric not in METRICS:
+        raise HTTPException(status_code=400, detail=f"unknown metric {req.metric!r}")
+    if req.metric in ("median", "geo_mean") and not req.channel:
+        raise HTTPException(status_code=400, detail="MFI metrics need a channel")
+    chain = [g.model_dump() for g in req.gate_chain]
+    ids = req.sample_ids or list(STORE.samples.keys())
+
+    rows: list[dict] = []
+    values: dict[str, list[float]] = {}
+    order: list[str] = []
+    for sid in ids:
+        s = STORE.samples.get(sid)
+        if s is None:
+            continue
+        key = group_key(s, req.group_by)
+        if req.groups is not None and key not in req.groups:
+            continue
+        missing = [g["x"] for g in chain if g["x"] not in s.channel_names] + [
+            g["y"] for g in chain if g.get("y") and g["y"] not in s.channel_names
+        ]
+        if missing:
+            rows.append({"sample_id": sid, "name": s.name, "group": key,
+                         "error": f"missing channel {missing[0]}"})
+            continue
+        r = sample_row(s, chain, req.channel, req.compensate)
+        r.update({"sample_id": sid, "name": s.name, "group": key, "value": r[req.metric]})
+        rows.append(r)
+        if key not in order:
+            order.append(key)
+        if r["value"] is not None:
+            values.setdefault(key, []).append(r["value"])
+
+    if req.groups is not None:
+        order = [g for g in req.groups if g in order]
+    out = compare(values, req.parametric, req.equal_var, order)
+    label = METRICS[req.metric]
+    if req.metric in ("median", "geo_mean") and req.channel:
+        label = f"{label} — {STORE.channel_label(req.channel)}"
+    return {
+        "rows": rows,
+        "summary": out["summary"],
+        "comparison": out["comparison"],
+        "metric_label": label,
+        "_data": out["data"],
+    }
+
+
+@app.post("/api/stats/groups")
+def group_stats(req: GroupStatsRequest) -> dict:
+    """Per-sample values of a gated metric and a between-group comparison."""
+    res = _group_stats(req)
+    res.pop("_data")
+    return res
+
+
+@app.post("/api/stats/figure")
+def group_stats_figure(req: GroupStatsRequest) -> Response:
+    """Nature-style dot + mean±SEM figure with significance brackets."""
+    import io
+
+    from flowscope.plotting import apply_nature_style
+    from flowscope.plotting.figures import group_scatter
+
+    if req.fmt not in _MIME:
+        raise HTTPException(status_code=400, detail=f"unsupported format {req.fmt!r}")
+    res = _group_stats(req)
+    data = res["_data"]
+    if not data:
+        raise HTTPException(status_code=400, detail="no values to plot")
+    annotate = None
+    cmp_ = res["comparison"]
+    if cmp_ and cmp_.get("posthoc"):
+        annotate = {(p["a"], p["b"]): (p["p"] if p["p"] is not None else float("nan"))
+                    for p in cmp_["posthoc"]["pairs"]}
+    elif cmp_ and len(data) == 2:
+        a, b = list(data.keys())
+        annotate = {(a, b): cmp_["p_value"] if cmp_["p_value"] is not None else float("nan")}
+    apply_nature_style()
+    ylabel = f"{req.title} {res['metric_label']}".strip()
+    fig = group_scatter(data, ylabel=ylabel, annotate_p=annotate)
+    buf = io.BytesIO()
+    fig.savefig(buf, format=req.fmt, dpi=600, bbox_inches="tight")
+    import matplotlib.pyplot as plt
+    plt.close(fig)
+    return Response(
+        content=buf.getvalue(),
+        media_type=_MIME[req.fmt],
+        headers={"Content-Disposition": f'attachment; filename="flowscope_stats.{req.fmt}"'},
     )
 
 
