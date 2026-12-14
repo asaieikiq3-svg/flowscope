@@ -652,6 +652,124 @@ _MIME = {
 }
 
 
+# --------------------------------------------------------------------------
+# Bulk group rename
+# --------------------------------------------------------------------------
+
+class BulkRenameRequest(BaseModel):
+    field: str                      # "group" | "subgroup"
+    mapping: dict[str, str]         # old -> new (applied simultaneously)
+    origin: Optional[str] = None
+
+
+@app.post("/api/groups/bulk_rename")
+def bulk_rename(req: BulkRenameRequest) -> dict:
+    if req.field not in ("group", "subgroup"):
+        raise HTTPException(status_code=400, detail="field must be group or subgroup")
+    mapping = {k: v.strip() for k, v in req.mapping.items()}
+    return {"changed": STORE.rename_many(req.field, mapping, req.origin)}
+
+
+# --------------------------------------------------------------------------
+# Overlay histograms
+# --------------------------------------------------------------------------
+
+class OverlaySeries(BaseModel):
+    label: str
+    sample_ids: list[str]
+
+
+class OverlayRequest(BaseModel):
+    series: list[OverlaySeries]
+    channel: str
+    transform: str = "log10"
+    gate_chain: list[GateSpec] = []
+    bins: int = 256
+    x_range: Optional[list[float]] = None
+    normalize: str = "max"          # none | max (% of mode) | area
+    compensate: bool = True
+    fmt: str = "pdf"                # figure endpoint only
+    offset: bool = False
+    fill: bool = True
+
+
+def _overlay(req: OverlayRequest) -> dict:
+    from .overlay import overlay
+
+    if not req.series:
+        raise HTTPException(status_code=400, detail="pick at least one sample")
+    return overlay(
+        [s.model_dump() for s in req.series], req.channel, req.transform,
+        [g.model_dump() for g in req.gate_chain], bins=req.bins,
+        x_range=req.x_range, normalize=req.normalize, compensate=req.compensate,
+    )
+
+
+@app.post("/api/overlay")
+def overlay_data(req: OverlayRequest) -> dict:
+    return _overlay(req)
+
+
+@app.post("/api/overlay/figure")
+def overlay_fig(req: OverlayRequest) -> Response:
+    from .overlay import overlay_figure
+
+    if req.fmt not in _MIME:
+        raise HTTPException(status_code=400, detail=f"unsupported format {req.fmt!r}")
+    data = overlay_figure(_overlay(req), req.transform, req.fmt, req.offset, req.fill)
+    return Response(
+        content=data, media_type=_MIME[req.fmt],
+        headers={"Content-Disposition": f'attachment; filename="flowscope_overlay.{req.fmt}"'},
+    )
+
+
+# --------------------------------------------------------------------------
+# Sessions (save / restore the working state)
+# --------------------------------------------------------------------------
+
+class SessionSave(BaseModel):
+    name: str
+    ui: dict = {}
+
+
+class SessionName(BaseModel):
+    name: str
+
+
+@app.get("/api/sessions")
+def sessions_list() -> list[dict]:
+    from . import session
+    return session.list_sessions()
+
+
+@app.post("/api/sessions/save")
+def sessions_save(req: SessionSave) -> dict:
+    from . import session
+    if not req.name.strip():
+        raise HTTPException(status_code=400, detail="session name is empty")
+    try:
+        return session.save(req.name.strip(), req.ui)
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"could not save: {e}") from e
+
+
+@app.post("/api/sessions/load")
+def sessions_load(req: SessionName) -> dict:
+    from . import session
+    if not session.exists(req.name):
+        raise HTTPException(status_code=404, detail=f"session not found: {req.name}")
+    try:
+        return session.load(req.name)
+    except (OSError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=f"could not load: {e}") from e
+
+
+@app.post("/api/sessions/delete")
+def sessions_delete(req: SessionName) -> dict:
+    from . import session
+    return {"deleted": session.delete(req.name)}
+
+
 @app.post("/api/export")
 def export(req: ExportRequest) -> Response:
     """Render a Nature-styled figure and return it as a downloadable file."""

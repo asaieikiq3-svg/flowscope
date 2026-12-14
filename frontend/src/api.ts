@@ -36,6 +36,57 @@ async function jsonOrThrow<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+async function post<T>(url: string, body: unknown): Promise<T> {
+  return jsonOrThrow(
+    await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  );
+}
+
+async function postBlob(url: string, body: unknown): Promise<Blob> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { detail = (await res.json()).detail ?? detail; } catch { /* ignore */ }
+    throw new Error(detail);
+  }
+  return res.blob();
+}
+
+export interface OverlayRequest {
+  series: { label: string; sample_ids: string[] }[];
+  channel: string;
+  transform: string;
+  gate_chain: BackendGate[];
+  bins?: number;
+  x_range?: [number, number];
+  normalize: "none" | "max" | "area";
+}
+
+export interface OverlayResult {
+  edges: number[];
+  x_min: number;
+  x_max: number;
+  series: { label: string; y: number[]; n: number; median: number | null; geo_mean: number | null; skipped: string[] }[];
+  x_label: string;
+  y_label: string;
+}
+
+export interface SessionInfo {
+  name: string;
+  saved_at: string;
+  n_samples: number;
+  n_gates: number;
+  n_plots: number;
+}
+
 export interface DensityData {
   kind: "density";
   x_edges: number[];
@@ -162,6 +213,34 @@ export const api = {
         body: JSON.stringify(req),
       })
     );
+  },
+
+  async bulkRename(req: { field: "group" | "subgroup"; mapping: Record<string, string>; origin?: string }): Promise<{ changed: number }> {
+    return post("/api/groups/bulk_rename", req);
+  },
+
+  async overlay(req: OverlayRequest): Promise<OverlayResult> {
+    return post("/api/overlay", req);
+  },
+
+  async overlayFigure(req: OverlayRequest & { fmt: string; offset: boolean; fill: boolean }): Promise<Blob> {
+    return postBlob("/api/overlay/figure", req);
+  },
+
+  async sessions(): Promise<SessionInfo[]> {
+    return jsonOrThrow(await fetch("/api/sessions"));
+  },
+
+  async saveSession(name: string, ui: unknown): Promise<{ name: string; path: string; saved_at: string }> {
+    return post("/api/sessions/save", { name, ui });
+  },
+
+  async loadSession(name: string): Promise<{ ui: any; count: number; warnings: string[]; saved_at: string }> {
+    return post("/api/sessions/load", { name });
+  },
+
+  async deleteSession(name: string): Promise<{ deleted: boolean }> {
+    return post("/api/sessions/delete", { name });
   },
 
   async bulkGroup(update: { ids: string[]; group?: string; subgroup?: string }): Promise<SampleMeta[]> {

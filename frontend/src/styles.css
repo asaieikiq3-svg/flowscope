@@ -476,3 +476,26 @@ button.chip.dragging { outline: 1px dashed #ffd166; }
 
 /* Stats: dim a result that is being recomputed */
 .stats-result.stale { opacity: 0.45; }
+
+/* Sessions */
+.banner.info { background: rgba(76, 141, 255, 0.12); color: var(--text); font-size: 13px; }
+.banner.info button.seg { padding: 2px 10px; font-size: 12px; }
+.session-panel { display: flex; flex-direction: column; gap: 6px; font-size: 12px; max-width: 760px; }
+.session-panel .mgr-row button { padding: 4px 12px; }
+.session-panel td button.seg { padding: 1px 8px; font-size: 11px; }
+
+/* Bulk rename */
+.bulk-rename {
+  display: flex; flex-direction: column; gap: 4px; padding: 6px;
+  background: #11141a; border: 1px solid var(--border); border-radius: 6px;
+}
+.bulk-rename .spacer { flex: 1; }
+.bulk-preview { max-height: 180px; }
+
+/* Overlay */
+.overlay-panel { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.overlay-panel .stats-controls select { max-width: 200px; }
+.overlay-pick { max-height: 150px; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
+.overlay-group { display: flex; align-items: flex-start; gap: 6px; }
+.overlay-group .group-name { flex: none; min-width: 70px; font-size: 11px; padding-top: 2px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }

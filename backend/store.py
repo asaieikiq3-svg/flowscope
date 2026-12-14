@@ -29,6 +29,9 @@ class Store:
     # returns the SAME id and does not create duplicates.
     _key_to_id: dict[str, str] = field(default_factory=dict)
     _comp_cache: dict[str, Sample] = field(default_factory=dict)
+    # Every load in order (folders/files and drag & drop uploads), so a saved
+    # session can replay exactly the same loads.
+    load_ops: list[dict] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     @staticmethod
@@ -64,6 +67,7 @@ class Store:
                     raise ValueError(str(e)) from e
             if loaded and path not in self.loaded_paths:
                 self.loaded_paths.append(path)
+                self._record({"kind": "path", "path": path})
             return loaded
 
     def load_tree(self, path: str) -> list[str]:
@@ -84,17 +88,89 @@ class Store:
     def rename(self, field_name: str, old: str, new: str, origin: Optional[str] = None) -> int:
         """Rename a group or subgroup on every sample that has it (optionally
         only within one origin). Returns the number of samples changed."""
+        return self.rename_many(field_name, {old: new}, origin)
+
+    def rename_many(self, field_name: str, mapping: dict[str, str], origin: Optional[str] = None) -> int:
+        """Rename several groups/subgroups at once (old -> new).
+
+        Every sample is looked up by its ORIGINAL value, so swaps and chains
+        (a->b, b->a) behave as expected. Returns the number of samples changed.
+        """
         n = 0
         for s in self.samples.values():
             if origin is not None and (s.origin or "—") != origin:
                 continue
-            if field_name == "group" and (s.group or "") == old:
+            cur = (s.group if field_name == "group" else s.subgroup) or ""
+            if cur not in mapping or mapping[cur] == cur:
+                continue
+            new = mapping[cur]
+            if field_name == "group":
+                if not new:
+                    continue   # a group name cannot be empty
                 s.group = new
-                n += 1
-            elif field_name == "subgroup" and (s.subgroup or "") == old:
+            else:
                 s.subgroup = new or None
-                n += 1
+            n += 1
         return n
+
+    # -- sessions ----------------------------------------------------------
+
+    def _record(self, op: dict) -> None:
+        if op not in self.load_ops:
+            self.load_ops.append(op)
+
+    def snapshot(self) -> dict:
+        """Everything needed to rebuild the data side of a session."""
+        return {
+            "load_ops": list(self.load_ops),
+            "samples": {
+                sid: {"name": s.name, "group": s.group, "subgroup": s.subgroup}
+                for sid, s in self.samples.items()
+            },
+            "marker_names": dict(self.marker_names),
+        }
+
+    def restore(self, snap: dict) -> tuple[int, list[str]]:
+        """Clear everything, replay the loads, then re-apply groups/markers.
+
+        Sample ids are derived from path/origin/name, so ids saved in the
+        session (used by plots and gates) match the reloaded samples.
+        Returns (number of samples, warnings).
+        """
+        with self._lock:
+            self.samples.clear()
+            self.loaded_paths.clear()
+            self.load_ops.clear()
+            self._key_to_id.clear()
+            self._comp_cache.clear()
+            self.marker_names.clear()
+            self.fluor_names.clear()
+        warnings: list[str] = []
+        for op in snap.get("load_ops", []):
+            p = op.get("path", "")
+            if not os.path.exists(p):
+                warnings.append(f"not found, skipped: {p}")
+                continue
+            try:
+                if op.get("kind") == "upload":
+                    self.load_upload(p, op.get("origin") or "dropped")
+                else:
+                    self.load_path(p)
+            except (ValueError, OSError) as e:
+                warnings.append(f"{p}: {e}")
+        missing = 0
+        for sid, meta in (snap.get("samples") or {}).items():
+            s = self.samples.get(sid)
+            if s is None:
+                missing += 1
+                continue
+            if meta.get("group"):
+                s.group = meta["group"]
+            s.subgroup = meta.get("subgroup") or None
+        if missing:
+            warnings.append(f"{missing} saved sample(s) were not found again")
+        self.marker_names.update(snap.get("marker_names") or {})
+        return len(self.samples), warnings
 
     def _load_one(self, p: str, folder: Optional[str]) -> list[str]:
         ids: list[str] = []
@@ -155,9 +231,11 @@ class Store:
         """Load one saved upload with ``folder`` (the dropped folder name) as origin."""
         with self._lock:
             try:
-                return self._load_one(saved_path, folder or "dropped")
+                ids = self._load_one(saved_path, folder or "dropped")
             except AtxFormatError as e:
                 raise ValueError(str(e)) from e
+            self._record({"kind": "upload", "path": saved_path, "origin": folder or "dropped"})
+            return ids
 
     # -- compensation cache ------------------------------------------------
 

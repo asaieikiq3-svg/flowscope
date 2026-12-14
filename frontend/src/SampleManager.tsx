@@ -260,6 +260,12 @@ function GroupRenamer({ samples, onChanged }: { samples: SampleMeta[]; onChanged
         <span className="muted">Edit a name and press Enter. Renaming to an existing name merges the two.</span>
       </div>
       {msg && <div className="muted">{msg}</div>}
+      <BulkRename
+        groups={count("group").map(([n]) => n)}
+        subs={count("subgroup").map(([n]) => n)}
+        origin={origin}
+        onDone={(m) => { setMsg(m); onChanged(); }}
+      />
       <div className="rename-cols">
         {(["group", "subgroup"] as const).map((field) => (
           <table key={field} className="mgr-table">
@@ -289,5 +295,117 @@ function RenameRow({ name, n, onRename }: { name: string; n: number; onRename: (
       </td>
       <td className="muted">{n}</td>
     </tr>
+  );
+}
+
+
+// Bulk rename: find / replace (optionally regex), add a prefix / suffix, with
+// a live preview of every name that will change. Applied in one request, so
+// all names change simultaneously.
+function BulkRename({
+  groups,
+  subs,
+  origin,
+  onDone,
+}: {
+  groups: string[];
+  subs: string[];
+  origin: string;
+  onDone: (msg: string) => void;
+}) {
+  const [field, setField] = useState<"group" | "subgroup">("group");
+  const [find, setFind] = useState("");
+  const [repl, setRepl] = useState("");
+  const [regex, setRegex] = useState(false);
+  const [caseSens, setCaseSens] = useState(false);
+  const [prefix, setPrefix] = useState("");
+  const [suffix, setSuffix] = useState("");
+  const [onlyMatching, setOnlyMatching] = useState(true);
+
+  const names = field === "group" ? groups : subs;
+
+  let pattern: RegExp | null = null;
+  let patErr = "";
+  if (find) {
+    try {
+      const src = regex ? find : find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      pattern = new RegExp(src, caseSens ? "g" : "gi");
+    } catch (e) {
+      patErr = (e as Error).message;
+    }
+  }
+
+  const preview: [string, string][] = names
+    .map((old): [string, string] => {
+      const hit = pattern ? new RegExp(pattern.source, pattern.flags.replace("g", "")).test(old) : true;
+      if (pattern && !hit && onlyMatching) return [old, old];
+      let nv = pattern ? old.replace(pattern, repl) : old;
+      if (!pattern || hit || !onlyMatching) nv = `${prefix}${nv}${suffix}`;
+      return [old, nv.trim()];
+    })
+    .filter(([o, n]) => o !== n);
+
+  const emptyGroup = field === "group" && preview.some(([, n]) => !n);
+  const merged = new Set(preview.map(([, n]) => n)).size < preview.length ||
+    preview.some(([, n]) => names.includes(n) && !preview.some(([o]) => o === n));
+
+  async function apply() {
+    if (preview.length === 0 || emptyGroup) return;
+    try {
+      const r = await api.bulkRename({ field, mapping: Object.fromEntries(preview), origin: origin || undefined });
+      onDone(`Renamed ${preview.length} ${field}(s) on ${r.changed} sample(s).`);
+      setFind(""); setRepl(""); setPrefix(""); setSuffix("");
+    } catch (e) {
+      onDone(`Error: ${(e as Error).message}`);
+    }
+  }
+
+  return (
+    <div className="bulk-rename">
+      <div className="mgr-row">
+        <b>Bulk rename</b>
+        <select value={field} onChange={(e) => setField(e.target.value as "group" | "subgroup")}>
+          <option value="group">groups</option>
+          <option value="subgroup">subgroups</option>
+        </select>
+        <input className="small-input" placeholder="Find" value={find} onChange={(e) => setFind(e.target.value)} />
+        <span className="muted">→</span>
+        <input className="small-input" placeholder="Replace with" value={repl} onChange={(e) => setRepl(e.target.value)} />
+        <label className="export-check" title="Regular expression, e.g. ^Sample_ or _(\d+)h$ → $1h">
+          <input type="checkbox" checked={regex} onChange={(e) => setRegex(e.target.checked)} /> regex
+        </label>
+        <label className="export-check">
+          <input type="checkbox" checked={caseSens} onChange={(e) => setCaseSens(e.target.checked)} /> match case
+        </label>
+      </div>
+      <div className="mgr-row">
+        <input className="small-input" placeholder="Add prefix" value={prefix} onChange={(e) => setPrefix(e.target.value)} />
+        <input className="small-input" placeholder="Add suffix" value={suffix} onChange={(e) => setSuffix(e.target.value)} />
+        {find && (
+          <label className="export-check" title="Prefix / suffix only on names that match Find">
+            <input type="checkbox" checked={onlyMatching} onChange={(e) => setOnlyMatching(e.target.checked)} /> only matching names
+          </label>
+        )}
+        <span className="spacer" />
+        <button className="seg active" disabled={preview.length === 0 || emptyGroup || !!patErr} onClick={apply}>
+          Apply to {preview.length} name(s)
+        </button>
+      </div>
+      {patErr && <div className="range-err">Invalid pattern: {patErr}</div>}
+      {emptyGroup && <div className="range-err">A group name would become empty.</div>}
+      {merged && preview.length > 0 && <div className="muted">Note: some names become identical and will be merged.</div>}
+      {preview.length > 0 && (
+        <div className="mgr-table-wrap bulk-preview">
+          <table className="mgr-table">
+            <thead><tr><th>Before</th><th></th><th>After</th></tr></thead>
+            <tbody>
+              {preview.map(([o, n]) => (
+                <tr key={o}><td>{o}</td><td className="muted">→</td><td><b>{n || "(none)"}</b></td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }
