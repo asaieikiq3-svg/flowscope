@@ -31,6 +31,7 @@ type DragState =
   | { kind: "ellipse" }           // dragging the radius handle
   | { kind: "poly"; idx: number } // dragging vertex idx
   | { kind: "quad" }
+  | { kind: "move"; lastX: number; lastY: number } // move whole shape
   | null;
 
 export function GatePlot({
@@ -146,10 +147,35 @@ export function GatePlot({
     }
   }
 
+  function translate(s: GateShape, dx: number, dy: number): GateShape {
+    if (s.kind === "rectangle")
+      return { ...s, x_min: (s.x_min ?? 0) + dx, x_max: (s.x_max ?? 0) + dx, y_min: (s.y_min ?? 0) + dy, y_max: (s.y_max ?? 0) + dy };
+    if (s.kind === "ellipse")
+      return { ...s, cx: (s.cx ?? 0) + dx, cy: (s.cy ?? 0) + dy };
+    if (s.kind === "quadrant")
+      return { ...s, x_split: (s.x_split ?? 0) + dx, y_split: (s.y_split ?? 0) + dy };
+    if (s.kind === "polygon")
+      return { ...s, vertices: (s.vertices ?? []).map(([a, b]) => [a + dx, b + dy]) };
+    return s;
+  }
+
+  function startMove(ev: React.MouseEvent, enabled: boolean) {
+    if (!enabled) return;
+    ev.stopPropagation();
+    const { px, py } = local(ev);
+    const d = toData(px, py);
+    setDrag({ kind: "move", lastX: d.x, lastY: d.y });
+  }
+
   function onMove(e: React.MouseEvent) {
     if (!editing || !drag || !shape) return;
     const { px, py } = local(e);
     const d = toData(px, py);
+    if (drag.kind === "move") {
+      onShapeChange(translate(shape, d.x - drag.lastX, d.y - drag.lastY));
+      setDrag({ kind: "move", lastX: d.x, lastY: d.y });
+      return;
+    }
     if (drag.kind === "rect" && shape.kind === "rectangle") {
       if (drag.corner === "max") onShapeChange({ ...shape, x_max: d.x, y_max: d.y });
       else onShapeChange({ ...shape, x_min: d.x, y_min: d.y });
@@ -200,9 +226,12 @@ export function GatePlot({
   if (shape) {
     if (shape.kind === "polygon" && shape.vertices) {
       const pts = shape.vertices.map((v) => toPx(v[0], v[1]));
+      const closedPoly = pts.length >= 3;
       overlay.push(
-        <polyline key="poly" points={pts.map((p) => `${p.px},${p.py}`).join(" ")}
-          fill="none" stroke="#4c8dff" strokeWidth={1.5} />
+        <polygon key="poly" points={pts.map((p) => `${p.px},${p.py}`).join(" ")}
+          fill={closedPoly ? "rgba(76,141,255,0.06)" : "none"} stroke="#4c8dff" strokeWidth={1.5}
+          style={{ cursor: editing && closedPoly ? "move" : "default" }}
+          onMouseDown={(ev) => startMove(ev, editing && closedPoly)} />
       );
       if (editing)
         pts.forEach((p, i) =>
@@ -219,7 +248,9 @@ export function GatePlot({
       overlay.push(
         <rect key="rect" x={Math.min(a.px, b.px)} y={Math.min(a.py, b.py)}
           width={Math.abs(b.px - a.px)} height={Math.abs(b.py - a.py)}
-          fill="none" stroke="#4c8dff" strokeWidth={1.5} />
+          fill="rgba(76,141,255,0.06)" stroke="#4c8dff" strokeWidth={1.5}
+          style={{ cursor: editing ? "move" : "default" }}
+          onMouseDown={(ev) => startMove(ev, editing)} />
       );
       if (editing) {
         overlay.push(
@@ -237,7 +268,9 @@ export function GatePlot({
       overlay.push(
         <ellipse key="ell" cx={c.px} cy={c.py}
           rx={Math.abs(edge.px - c.px)} ry={Math.abs(edge.py - c.py)}
-          fill="none" stroke="#4c8dff" strokeWidth={1.5} />
+          fill="rgba(76,141,255,0.06)" stroke="#4c8dff" strokeWidth={1.5}
+          style={{ cursor: editing ? "move" : "default" }}
+          onMouseDown={(ev) => startMove(ev, editing)} />
       );
       if (editing)
         overlay.push(

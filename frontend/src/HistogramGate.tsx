@@ -83,7 +83,10 @@ export function HistogramGate({
     return e.clientX - r.left;
   }
 
-  // Click-drag on empty space creates a new range; handles adjust edges.
+  // If there's no range yet, a drag on empty space creates one. If a range
+  // exists, dragging empty space starts a NEW range only when far from both
+  // edges; otherwise the edge handles (below) are used to adjust an existing
+  // range — so you can move one side at a time without redrawing.
   function onDown(e: React.MouseEvent) {
     if (!editing) return;
     const px = local(e);
@@ -95,11 +98,19 @@ export function HistogramGate({
   function onMove(e: React.MouseEvent) {
     if (!editing || !dragEdge || shape?.kind !== "range") return;
     const d = toData(local(e));
+    // Edit the side being dragged; roles are normalised on display and on the
+    // backend, so crossing the other edge is harmless.
     if (dragEdge === "max") onShapeChange({ ...shape, x_max: d });
     else onShapeChange({ ...shape, x_min: d });
   }
   function onUp() {
-    if (dragEdge && shape?.kind === "range") onFinish();
+    if (dragEdge && shape?.kind === "range") {
+      // Normalise so x_min <= x_max before finishing (prevents null stats).
+      const lo = Math.min(shape.x_min ?? 0, shape.x_max ?? 0);
+      const hi = Math.max(shape.x_min ?? 0, shape.x_max ?? 0);
+      onShapeChange({ ...shape, x_min: lo, x_max: hi });
+      onFinish();
+    }
     setDragEdge(null);
   }
 

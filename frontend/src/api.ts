@@ -176,8 +176,8 @@ export const api = {
 export interface ChannelStat {
   channel: string;
   label: string;
-  median: number;
-  geo_mean: number;
+  median: number | null;
+  geo_mean: number | null;
 }
 
 export interface GateStats {
