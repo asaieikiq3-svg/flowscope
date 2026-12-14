@@ -4,8 +4,14 @@ import type { GateKind, GateShape } from "./gates";
 
 // Density plot with a multi-shape gating overlay. Canvas draws the density; an
 // SVG on top draws/edits the gate. All shape params are in DISPLAY coordinates.
-// The in-progress gate lives entirely in `shape` (single source of truth) to
-// avoid state desync.
+//
+// Interaction rules:
+// - While a polygon is being drawn (not completed), clicks only add vertices.
+//   It closes only via the first (yellow) vertex or a double-click.
+// - Once a gate is completed: drag a handle to resize/reshape, drag the body to
+//   move the whole shape.
+// - All mouse coordinates are measured against the SVG element (svgRef), never
+//   against the element under the cursor, so moves never jump.
 
 const PAD = { left: 48, right: 12, top: 12, bottom: 40 };
 
@@ -28,10 +34,10 @@ function viridis(t: number): string {
 
 type DragState =
   | { kind: "rect"; corner: "min" | "max" }
-  | { kind: "ellipse" }           // dragging the radius handle
-  | { kind: "poly"; idx: number } // dragging vertex idx
+  | { kind: "ellipse" }
+  | { kind: "poly"; idx: number }
   | { kind: "quad" }
-  | { kind: "move"; lastX: number; lastY: number } // move whole shape
+  | { kind: "move"; lastX: number; lastY: number }
   | null;
 
 export function GatePlot({
@@ -39,6 +45,7 @@ export function GatePlot({
   tool,
   shape,
   editing,
+  completed,
   transform,
   xChannel,
   yChannel,
@@ -51,6 +58,7 @@ export function GatePlot({
   tool: GateKind;
   shape: GateShape | null;
   editing: boolean;
+  completed: boolean;          // has the current gate been closed/finished?
   transform: string;
   xChannel: string;
   yChannel: string;
@@ -60,7 +68,10 @@ export function GatePlot({
   onFinish: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<DragState>(null);
+  // Set when a drag actually moved, so the click that follows mouseup is ignored.
+  const movedRef = useRef(false);
 
   const plotW = width - PAD.left - PAD.right;
   const plotH = height - PAD.top - PAD.bottom;
@@ -119,8 +130,9 @@ export function GatePlot({
     ctx.restore();
   }, [data, width, height, plotW, plotH]);
 
+  // Mouse position relative to the SVG (not to whatever element was hit).
   function local(e: React.MouseEvent) {
-    const r = (e.currentTarget as SVGElement).getBoundingClientRect();
+    const r = svgRef.current!.getBoundingClientRect();
     return { px: e.clientX - r.left, py: e.clientY - r.top };
   }
   function inPlot(px: number, py: number) {
@@ -128,13 +140,37 @@ export function GatePlot({
   }
 
   const base = { x: xChannel, y: yChannel, transform };
+  const polyDrawing = tool === "polygon" && !completed;
 
-  // Start drawing a new shape on empty-area mousedown (rect/ellipse/quadrant).
+  function translate(s: GateShape, dx: number, dy: number): GateShape {
+    if (s.kind === "rectangle")
+      return { ...s, x_min: (s.x_min ?? 0) + dx, x_max: (s.x_max ?? 0) + dx, y_min: (s.y_min ?? 0) + dy, y_max: (s.y_max ?? 0) + dy };
+    if (s.kind === "ellipse") return { ...s, cx: (s.cx ?? 0) + dx, cy: (s.cy ?? 0) + dy };
+    if (s.kind === "quadrant") return { ...s, x_split: (s.x_split ?? 0) + dx, y_split: (s.y_split ?? 0) + dy };
+    if (s.kind === "polygon") return { ...s, vertices: (s.vertices ?? []).map(([a, b]) => [a + dx, b + dy]) };
+    return s;
+  }
+
+  function startDrag(ev: React.MouseEvent, state: DragState) {
+    ev.stopPropagation();
+    movedRef.current = false;
+    setDrag(state);
+  }
+
+  function startMove(ev: React.MouseEvent) {
+    if (!editing || !completed) return; // move only finished gates
+    const { px, py } = local(ev);
+    const d = toData(px, py);
+    startDrag(ev, { kind: "move", lastX: d.x, lastY: d.y });
+  }
+
+  // Start a new rect/ellipse/quadrant on mousedown in empty plot area.
   function onDown(e: React.MouseEvent) {
-    if (!editing || drag) return;
+    if (!editing || drag || tool === "polygon") return;
     const { px, py } = local(e);
     if (!inPlot(px, py)) return;
     const d = toData(px, py);
+    movedRef.current = false;
     if (tool === "rectangle") {
       onShapeChange({ ...base, kind: "rectangle", x_min: d.x, x_max: d.x, y_min: d.y, y_max: d.y });
       setDrag({ kind: "rect", corner: "max" });
@@ -147,36 +183,15 @@ export function GatePlot({
     }
   }
 
-  function translate(s: GateShape, dx: number, dy: number): GateShape {
-    if (s.kind === "rectangle")
-      return { ...s, x_min: (s.x_min ?? 0) + dx, x_max: (s.x_max ?? 0) + dx, y_min: (s.y_min ?? 0) + dy, y_max: (s.y_max ?? 0) + dy };
-    if (s.kind === "ellipse")
-      return { ...s, cx: (s.cx ?? 0) + dx, cy: (s.cy ?? 0) + dy };
-    if (s.kind === "quadrant")
-      return { ...s, x_split: (s.x_split ?? 0) + dx, y_split: (s.y_split ?? 0) + dy };
-    if (s.kind === "polygon")
-      return { ...s, vertices: (s.vertices ?? []).map(([a, b]) => [a + dx, b + dy]) };
-    return s;
-  }
-
-  function startMove(ev: React.MouseEvent, enabled: boolean) {
-    if (!enabled) return;
-    ev.stopPropagation();
-    const { px, py } = local(ev);
-    const d = toData(px, py);
-    setDrag({ kind: "move", lastX: d.x, lastY: d.y });
-  }
-
   function onMove(e: React.MouseEvent) {
     if (!editing || !drag || !shape) return;
+    movedRef.current = true;
     const { px, py } = local(e);
     const d = toData(px, py);
     if (drag.kind === "move") {
       onShapeChange(translate(shape, d.x - drag.lastX, d.y - drag.lastY));
       setDrag({ kind: "move", lastX: d.x, lastY: d.y });
-      return;
-    }
-    if (drag.kind === "rect" && shape.kind === "rectangle") {
+    } else if (drag.kind === "rect" && shape.kind === "rectangle") {
       if (drag.corner === "max") onShapeChange({ ...shape, x_max: d.x, y_max: d.y });
       else onShapeChange({ ...shape, x_min: d.x, y_min: d.y });
     } else if (drag.kind === "ellipse" && shape.kind === "ellipse") {
@@ -191,57 +206,77 @@ export function GatePlot({
   }
 
   function onUp() {
-    // Finishing a freshly-drawn rect/ellipse; vertex/handle drags also settle
-    // here and recompute stats (onFinish is idempotent for an existing shape).
-    if (drag) onFinish();
+    if (!drag) return;
+    const wasPolyVertexWhileDrawing = drag.kind === "poly" && polyDrawing;
     setDrag(null);
+    if (shape?.kind === "rectangle") {
+      // Normalise so min <= max on both axes (a top-left -> bottom-right drag
+      // otherwise yields y_min > y_max and selects nothing).
+      onShapeChange({
+        ...shape,
+        x_min: Math.min(shape.x_min ?? 0, shape.x_max ?? 0),
+        x_max: Math.max(shape.x_min ?? 0, shape.x_max ?? 0),
+        y_min: Math.min(shape.y_min ?? 0, shape.y_max ?? 0),
+        y_max: Math.max(shape.y_min ?? 0, shape.y_max ?? 0),
+      });
+    }
+    // Dragging a vertex of an unfinished polygon must not finish it.
+    if (!wasPolyVertexWhileDrawing) onFinish();
   }
 
-  // Polygon: click to add a vertex; click the first (yellow) point or
-  // double-click to close.
+  // Polygon drawing: click adds a vertex; first (yellow) vertex or double-click closes.
   function onClick(e: React.MouseEvent) {
-    if (!editing || tool !== "polygon" || drag) return;
+    if (movedRef.current) { movedRef.current = false; return; }
+    if (!editing || !polyDrawing) return;
     const { px, py } = local(e);
     if (!inPlot(px, py)) return;
-    const d = toData(px, py);
     const verts = shape?.kind === "polygon" ? (shape.vertices ?? []) : [];
     if (verts.length >= 3) {
       const first = toPx(verts[0][0], verts[0][1]);
-      if (Math.hypot(px - first.px, py - first.py) <= 12) {
-        onFinish(); // close using the existing vertices
-        return;
-      }
+      if (Math.hypot(px - first.px, py - first.py) <= 12) { onFinish(); return; }
     }
+    const d = toData(px, py);
     onShapeChange({ ...base, kind: "polygon", vertices: [...verts, [d.x, d.y]] });
   }
 
   function onDouble() {
-    if (!editing || tool !== "polygon") return;
+    if (!editing || !polyDrawing) return;
     const verts = shape?.kind === "polygon" ? (shape.vertices ?? []) : [];
     if (verts.length >= 3) onFinish();
   }
 
-  // --- render current shape --------------------------------------------
+  // --- render ---------------------------------------------------------------
+  const moveCursor = editing && completed ? "move" : "default";
   const overlay: React.ReactNode[] = [];
   if (shape) {
     if (shape.kind === "polygon" && shape.vertices) {
       const pts = shape.vertices.map((v) => toPx(v[0], v[1]));
-      const closedPoly = pts.length >= 3;
+      const ptsAttr = pts.map((p) => `${p.px},${p.py}`).join(" ");
       overlay.push(
-        <polygon key="poly" points={pts.map((p) => `${p.px},${p.py}`).join(" ")}
-          fill={closedPoly ? "rgba(76,141,255,0.06)" : "none"} stroke="#4c8dff" strokeWidth={1.5}
-          style={{ cursor: editing && closedPoly ? "move" : "default" }}
-          onMouseDown={(ev) => startMove(ev, editing && closedPoly)} />
+        completed ? (
+          <polygon key="poly" points={ptsAttr} fill="rgba(76,141,255,0.06)" stroke="#4c8dff"
+            strokeWidth={1.5} style={{ cursor: moveCursor }} onMouseDown={startMove} />
+        ) : (
+          // Open path while drawing: never captures clicks.
+          <polyline key="poly" points={ptsAttr} fill="none" stroke="#4c8dff" strokeWidth={1.5}
+            style={{ pointerEvents: "none" }} />
+        )
       );
       if (editing)
-        pts.forEach((p, i) =>
+        pts.forEach((p, i) => {
+          const isFirstWhileDrawing = i === 0 && !completed;
           overlay.push(
-            <circle key={`pv${i}`} cx={p.px} cy={p.py} r={i === 0 ? 6 : 4}
-              fill={i === 0 ? "#ffd166" : "#4c8dff"} stroke="white" strokeWidth={1}
-              style={{ cursor: "grab" }}
-              onMouseDown={(ev) => { ev.stopPropagation(); setDrag({ kind: "poly", idx: i }); }} />
-          )
-        );
+            <circle key={`pv${i}`} cx={p.px} cy={p.py} r={isFirstWhileDrawing ? 7 : 4}
+              fill={isFirstWhileDrawing ? "#ffd166" : "#4c8dff"} stroke="white" strokeWidth={1}
+              style={{ cursor: isFirstWhileDrawing ? "pointer" : "grab" }}
+              onMouseDown={(ev) => {
+                // While drawing, the yellow first vertex closes on click
+                // (handled by onClick), so do not start a drag on it.
+                if (isFirstWhileDrawing) return;
+                startDrag(ev, { kind: "poly", idx: i });
+              }} />
+          );
+        });
     } else if (shape.kind === "rectangle") {
       const a = toPx(shape.x_min ?? 0, shape.y_min ?? 0);
       const b = toPx(shape.x_max ?? 0, shape.y_max ?? 0);
@@ -249,19 +284,15 @@ export function GatePlot({
         <rect key="rect" x={Math.min(a.px, b.px)} y={Math.min(a.py, b.py)}
           width={Math.abs(b.px - a.px)} height={Math.abs(b.py - a.py)}
           fill="rgba(76,141,255,0.06)" stroke="#4c8dff" strokeWidth={1.5}
-          style={{ cursor: editing ? "move" : "default" }}
-          onMouseDown={(ev) => startMove(ev, editing)} />
+          style={{ cursor: moveCursor }} onMouseDown={startMove} />
       );
-      if (editing) {
+      if (editing && completed)
         overlay.push(
           <circle key="rmin" cx={a.px} cy={a.py} r={5} fill="#4c8dff" stroke="white"
-            style={{ cursor: "nwse-resize" }}
-            onMouseDown={(ev) => { ev.stopPropagation(); setDrag({ kind: "rect", corner: "min" }); }} />,
+            style={{ cursor: "nwse-resize" }} onMouseDown={(ev) => startDrag(ev, { kind: "rect", corner: "min" })} />,
           <circle key="rmax" cx={b.px} cy={b.py} r={5} fill="#4c8dff" stroke="white"
-            style={{ cursor: "nwse-resize" }}
-            onMouseDown={(ev) => { ev.stopPropagation(); setDrag({ kind: "rect", corner: "max" }); }} />
+            style={{ cursor: "nwse-resize" }} onMouseDown={(ev) => startDrag(ev, { kind: "rect", corner: "max" })} />
         );
-      }
     } else if (shape.kind === "ellipse") {
       const c = toPx(shape.cx ?? 0, shape.cy ?? 0);
       const edge = toPx((shape.cx ?? 0) + (shape.rx ?? 0), (shape.cy ?? 0) + (shape.ry ?? 0));
@@ -269,14 +300,12 @@ export function GatePlot({
         <ellipse key="ell" cx={c.px} cy={c.py}
           rx={Math.abs(edge.px - c.px)} ry={Math.abs(edge.py - c.py)}
           fill="rgba(76,141,255,0.06)" stroke="#4c8dff" strokeWidth={1.5}
-          style={{ cursor: editing ? "move" : "default" }}
-          onMouseDown={(ev) => startMove(ev, editing)} />
+          style={{ cursor: moveCursor }} onMouseDown={startMove} />
       );
-      if (editing)
+      if (editing && completed)
         overlay.push(
           <circle key="eh" cx={edge.px} cy={edge.py} r={5} fill="#4c8dff" stroke="white"
-            style={{ cursor: "nwse-resize" }}
-            onMouseDown={(ev) => { ev.stopPropagation(); setDrag({ kind: "ellipse" }); }} />
+            style={{ cursor: "nwse-resize" }} onMouseDown={(ev) => startDrag(ev, { kind: "ellipse" })} />
         );
     } else if (shape.kind === "quadrant") {
       const c = toPx(shape.x_split ?? 0, shape.y_split ?? 0);
@@ -287,8 +316,7 @@ export function GatePlot({
       if (editing)
         overlay.push(
           <circle key="qc" cx={c.px} cy={c.py} r={6} fill="#ffd166" stroke="white"
-            style={{ cursor: "move" }}
-            onMouseDown={(ev) => { ev.stopPropagation(); setDrag({ kind: "quad" }); }} />
+            style={{ cursor: "move" }} onMouseDown={(ev) => startDrag(ev, { kind: "quad" })} />
         );
     }
   }
@@ -296,7 +324,7 @@ export function GatePlot({
   return (
     <div className="gate-plot" style={{ position: "relative", width, height }}>
       <canvas ref={canvasRef} className="plot-canvas" />
-      <svg className="gate-overlay" width={width} height={height}
+      <svg ref={svgRef} className="gate-overlay" width={width} height={height}
         style={{ pointerEvents: editing ? "auto" : "none", cursor: editing ? "crosshair" : "default" }}
         onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp} onMouseLeave={onUp}
         onClick={onClick} onDoubleClick={onDouble}>

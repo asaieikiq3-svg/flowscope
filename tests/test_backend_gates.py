@@ -24,6 +24,14 @@ def test_rectangle():
     assert int(gate_mask(s, g).sum()) == 50  # (2,2) cluster
 
 
+def test_rectangle_reversed_corners_still_selects():
+    # A top-left -> bottom-right drag gives y_min > y_max; must still work.
+    s = _sample()
+    g = {"kind": "rectangle", "x": "BL1-A", "y": "VL1-A", "transform": "linear",
+         "x_min": 0, "x_max": 4, "y_min": 4, "y_max": 0}
+    assert int(gate_mask(s, g).sum()) == 50
+
+
 def test_polygon():
     s = _sample()
     g = {"kind": "polygon", "x": "BL1-A", "y": "VL1-A", "transform": "linear",
