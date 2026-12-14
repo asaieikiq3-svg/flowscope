@@ -130,8 +130,11 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
   const reqKey = JSON.stringify(req) + samples.map((s) => `${s.id}:${s.group}:${s.subgroup}`).join("|");
 
   // Recompute (debounced) whenever anything changes, including gate edits.
+  // While a newer request is running the old result is dimmed, so stale
+  // numbers are never mistaken for the current ones.
+  const [nonce, setNonce] = useState(0);
   useEffect(() => {
-    if (needsChannel && !channel) { setRes(null); return; }
+    if (needsChannel && !channel) { setRes(null); setBusy(false); return; }
     let alive = true;
     const t = setTimeout(() => {
       setBusy(true);
@@ -144,7 +147,12 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
     }, 300);
     return () => { alive = false; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reqKey]);
+  }, [reqKey, nonce]);
+
+  // The selected gate was deleted -> back to All events (visibly).
+  useEffect(() => {
+    if (gateId && !gates.some((g) => g.id === gateId)) setGateId("");
+  }, [gates, gateId]);
 
   async function downloadFigure() {
     try {
@@ -280,10 +288,13 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
 
       {err && <div className="banner error">Error: {err}</div>}
       {needsChannel && !channel && <p className="muted">Pick the MFI channel.</p>}
-      {busy && <p className="muted">Computing…</p>}
+      <div className="mgr-row">
+        <button className="seg" title="Recompute now" onClick={() => setNonce((n) => n + 1)} disabled={busy}>↻ Recompute</button>
+        {busy && <span className="muted">Computing… (showing the previous result)</span>}
+      </div>
 
       {res && (
-        <div className="stats-result">
+        <div className={busy ? "stats-result stale" : "stats-result"}>
           <div className="stats-left">
             <DotPlot res={res} sig={sig} />
           </div>

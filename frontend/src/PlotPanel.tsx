@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type SampleMeta } from "./api";
 import { PlotCard, type PlotSpec } from "./PlotCard";
-import type { Gate, GateShape } from "./gates";
+import { type Gate, type GateShape, toShape, treeOrder } from "./gates";
+import { GateManager } from "./GateManager";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { StatsPanel } from "./StatsPanel";
 
@@ -25,7 +26,9 @@ export function PlotPanel({
   const [transforms, setTransforms] = useState<string[]>(["logicle"]);
   const [cols, setCols] = useState(2);
   const [seq, setSeq] = useState(0);        // plot id counter
-  const [gateSeq, setGateSeq] = useState(0); // gate number counter
+  const idSeqRef = useRef(0);                          // unique gate ids (never reused)
+  const ownRef = useRef(new Map<number, string>());    // plot pid -> its own gate id
+  const [gatesOpen, setGatesOpen] = useState(false);
   const [dragId, setDragId] = useState<number | null>(null);
   const [overPid, setOverPid] = useState<number | null>(null); // drop target highlight
   const [statsOpen, setStatsOpen] = useState(false);
@@ -61,34 +64,105 @@ export function PlotPanel({
 
   function update(pid: number, patch: Partial<PlotSpec>) {
     setSpecs((prev) => prev.map((s) => (s.pid === pid ? { ...s, ...patch } : s)));
+    // Changing a plot's parent re-parents the plot's own gate as well.
+    if (patch.parentGateId !== undefined) {
+      const own = ownRef.current.get(pid) ?? specs.find((s) => s.pid === pid)?.ownGateId;
+      if (own) setGates((prev) => prev.map((g) => (g.id === own ? { ...g, parentId: patch.parentGateId ?? null } : g)));
+    }
   }
 
+  // Ids of a gate and all gates below it in the tree.
+  function subtree(id: string): Set<string> {
+    const out = new Set<string>([id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const g of gates) {
+        if (g.parentId && out.has(g.parentId) && !out.has(g.id)) { out.add(g.id); grew = true; }
+      }
+    }
+    return out;
+  }
+
+  // Delete gates; plots that owned them lose their gate, plots gated on them
+  // fall back to "All events".
+  function deleteGates(ids: Set<string>) {
+    setGates((prev) => prev.filter((g) => !ids.has(g.id)));
+    for (const [pid, gid] of ownRef.current) if (ids.has(gid)) ownRef.current.delete(pid);
+    setSpecs((prev) =>
+      prev.map((s) => ({
+        ...s,
+        ownGateId: s.ownGateId && ids.has(s.ownGateId) ? null : s.ownGateId,
+        parentGateId: s.parentGateId && ids.has(s.parentGateId) ? null : s.parentGateId,
+      }))
+    );
+  }
+
+  function describeDependents(ids: Set<string>, exceptPid?: number): string {
+    const names = gates.filter((g) => ids.has(g.id)).map((g) => g.name);
+    const plots = specs.filter((s) => s.pid !== exceptPid && s.parentGateId && ids.has(s.parentGateId)).length;
+    return `${names.join(", ")}${plots ? ` (used as parent by ${plots} plot(s), which will show All events)` : ""}`;
+  }
+
+  // Deleting a plot also deletes its own gate (and the gates below it).
   function remove(pid: number) {
+    const spec = specs.find((s) => s.pid === pid);
+    const own = spec?.ownGateId ?? ownRef.current.get(pid);
+    if (own && gates.some((g) => g.id === own)) {
+      const ids = subtree(own);
+      const usedElsewhere = ids.size > 1 || specs.some((s) => s.pid !== pid && s.parentGateId && ids.has(s.parentGateId));
+      const ok = !usedElsewhere || window.confirm(
+        `Delete this plot and its gates: ${describeDependents(ids, pid)}?\n\nCancel = delete only the plot and keep the gates.`
+      );
+      if (ok) deleteGates(ids);
+    }
+    ownRef.current.delete(pid);
     setSpecs((prev) => prev.filter((s) => s.pid !== pid));
+  }
+
+  function deleteGateFromManager(id: string) {
+    const ids = subtree(id);
+    if (!window.confirm(`Delete ${describeDependents(ids)}?`)) return;
+    deleteGates(ids);
+  }
+
+  // Renumber gates named "Gate N" as Gate 1, 2, ... in tree order.
+  function renumberGates() {
+    const order = treeOrder(gates).map((x) => x.gate);
+    let n = 0;
+    const rename = new Map<string, string>();
+    for (const g of order) {
+      if (/^Gate \d+$/.test(g.name)) rename.set(g.id, `Gate ${++n}`);
+    }
+    setGates((prev) => prev.map((g) => (rename.has(g.id) ? { ...g, name: rename.get(g.id)! } : g)));
   }
 
   // --- gate registry operations --------------------------------------
 
   // Create or update the gate a plot owns (any shape). Returns the gate id.
+  //
+  // ownRef remembers pid -> gate id immediately, so several updates fired
+  // before React re-renders (e.g. drag events right after finishing a gate)
+  // update the same gate instead of creating duplicates. The gate's parent is
+  // always the plot's CURRENT parent, so stats use the same chain as the plot.
   function upsertGate(spec: PlotSpec, shape: GateShape): string {
-    const existingId = spec.ownGateId ?? null;
+    const clean = toShape(shape);
+    const existingId = ownRef.current.get(spec.pid) ?? spec.ownGateId ?? null;
     if (existingId) {
+      ownRef.current.set(spec.pid, existingId);
       setGates((prev) =>
-        prev.map((g) => (g.id === existingId ? { ...g, ...shape } : g))
+        prev.map((g) => (g.id === existingId ? { ...g, ...clean, parentId: spec.parentGateId } : g))
       );
       return existingId;
     }
-    const n = gateSeq + 1;
-    setGateSeq(n);
-    const id = `gate-${n}`;
-    const gate: Gate = {
-      ...shape,
-      id,
-      name: `Gate ${n}`,
-      sampleId: spec.sampleId,
-      parentId: spec.parentGateId,
-    };
-    setGates((prev) => [...prev, gate]);
+    const id = `gate-${++idSeqRef.current}`;
+    ownRef.current.set(spec.pid, id);
+    setGates((prev) => {
+      // Next free "Gate N" number (after renumbering / deleting too).
+      const used = prev.map((g) => /^Gate (\d+)$/.exec(g.name)).filter(Boolean).map((m) => Number(m![1]));
+      const n = Math.max(0, ...used) + 1;
+      return [...prev, { ...clean, id, name: `Gate ${n}`, sampleId: spec.sampleId, parentId: spec.parentGateId }];
+    });
     update(spec.pid, { ownGateId: id });
     return id;
   }
@@ -150,6 +224,13 @@ export function PlotPanel({
         >
           📊 Group stats
         </button>
+        <button
+          className={gatesOpen ? "seg active" : "seg"}
+          title="Rename, renumber or delete gates"
+          onClick={() => setGatesOpen(!gatesOpen)}
+        >
+          🧬 Gates ({gates.length})
+        </button>
         <span className="spacer" />
         <label className="muted">Columns</label>
         <select value={cols} onChange={(e) => setCols(Number(e.target.value))}>
@@ -158,6 +239,18 @@ export function PlotPanel({
           ))}
         </select>
       </div>
+
+      {gatesOpen && (
+        <div className="stats-box">
+          <GateManager
+            gates={gates}
+            specs={specs}
+            onRename={renameGate}
+            onDelete={deleteGateFromManager}
+            onRenumber={renumberGates}
+          />
+        </div>
+      )}
 
       {statsOpen && (
         <div className="stats-box">
@@ -174,7 +267,7 @@ export function PlotPanel({
           className="plot-grid"
           style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
         >
-          {specs.map((spec) => (
+          {specs.map((spec, i) => (
             <div
               key={spec.pid}
               className={
@@ -208,6 +301,7 @@ export function PlotPanel({
                   onRenameGate={renameGate}
                   onCreateChild={() => createChild(spec)}
                   rev={rev}
+                  plotNo={i + 1}
                   headerDragProps={{
                     draggable: true,
                     onDragStart: (e) => {
