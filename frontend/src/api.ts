@@ -164,6 +164,30 @@ export const api = {
     );
   },
 
+  async groupStats(req: GroupStatsRequest): Promise<GroupStatsResult> {
+    return jsonOrThrow(
+      await fetch("/api/stats/groups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req),
+      })
+    );
+  },
+
+  async statsFigure(req: GroupStatsRequest & { fmt: string; title?: string }): Promise<Blob> {
+    const res = await fetch("/api/stats/figure", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    });
+    if (!res.ok) {
+      let detail = res.statusText;
+      try { detail = (await res.json()).detail ?? detail; } catch { /* ignore */ }
+      throw new Error(detail);
+    }
+    return res.blob();
+  },
+
   async gateStats(req: {
     sample_id: string;
     gate: BackendGate;
@@ -225,4 +249,45 @@ export interface GateStats {
   n_parent: number;
   percent: number;
   channel_stats: ChannelStat[];
+}
+
+export type StatsMetric = "percent_parent" | "percent_total" | "count" | "median" | "geo_mean";
+export type GroupBy = "group" | "subgroup" | "group+subgroup";
+
+export interface GroupStatsRequest {
+  gate_chain: BackendGate[];
+  channel?: string;
+  metric: StatsMetric;
+  group_by: GroupBy;
+  groups?: string[];
+  parametric: boolean;
+  equal_var: boolean;
+}
+
+export interface StatsRow {
+  sample_id: string;
+  name: string;
+  group: string;
+  error?: string;
+  n_total?: number;
+  n_parent?: number;
+  n_gate?: number;
+  percent_parent?: number | null;
+  percent_total?: number | null;
+  median?: number | null;
+  geo_mean?: number | null;
+  value?: number | null;
+}
+
+export interface GroupStatsResult {
+  rows: StatsRow[];
+  summary: { group: string; n: number; mean: number | null; sd: number | null; sem: number | null }[];
+  comparison: null | {
+    test: string;
+    statistic: number | null;
+    p_value: number | null;
+    normality: Record<string, number | null>;
+    posthoc: null | { method: string; pairs: { a: string; b: string; p: number | null }[] };
+  };
+  metric_label: string;
 }

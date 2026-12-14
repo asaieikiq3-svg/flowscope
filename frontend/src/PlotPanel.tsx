@@ -3,6 +3,7 @@ import { api, type SampleMeta } from "./api";
 import { PlotCard, type PlotSpec } from "./PlotCard";
 import type { Gate, GateShape } from "./gates";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { StatsPanel } from "./StatsPanel";
 
 // Manages a grid of plots and the central list of gates. Each plot references a
 // parent gate by id (or none); gates carry a running number ("Gate 1", ...).
@@ -27,6 +28,7 @@ export function PlotPanel({
   const [gateSeq, setGateSeq] = useState(0); // gate number counter
   const [dragId, setDragId] = useState<number | null>(null);
   const [overPid, setOverPid] = useState<number | null>(null); // drop target highlight
+  const [statsOpen, setStatsOpen] = useState(false);
 
   useEffect(() => {
     api.transforms().then((r) => setTransforms(r.transforms)).catch(() => {});
@@ -141,6 +143,13 @@ export function PlotPanel({
         <span className="muted">Add:</span>
         <button className="seg" onClick={() => addPlot("density")}>➕ Density</button>
         <button className="seg" onClick={() => addPlot("histogram")}>➕ Histogram</button>
+        <button
+          className={statsOpen ? "seg active" : "seg"}
+          title="Compare % / count / MFI of a gate between groups"
+          onClick={() => setStatsOpen(!statsOpen)}
+        >
+          📊 Group stats
+        </button>
         <span className="spacer" />
         <label className="muted">Columns</label>
         <select value={cols} onChange={(e) => setCols(Number(e.target.value))}>
@@ -149,6 +158,14 @@ export function PlotPanel({
           ))}
         </select>
       </div>
+
+      {statsOpen && (
+        <div className="stats-box">
+          <ErrorBoundary>
+            <StatsPanel samples={samples} gates={gates} />
+          </ErrorBoundary>
+        </div>
+      )}
 
       {specs.length === 0 ? (
         <p className="muted">No plots yet. Click ➕ Density or ➕ Histogram to add one.</p>

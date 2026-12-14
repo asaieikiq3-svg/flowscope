@@ -395,6 +395,114 @@ def gate_stats(req: GateStatsRequest) -> GateStatsResponse:
     )
 
 
+class GroupStatsRequest(BaseModel):
+    gate_chain: list[GateSpec] = []      # root -> target gate; [] = all events
+    channel: Optional[str] = None        # channel for MFI metrics
+    metric: str = "percent_parent"       # see backend.stats.METRICS
+    group_by: str = "group"              # group | subgroup | group+subgroup
+    groups: Optional[list[str]] = None   # groups to include, in this order
+    sample_ids: Optional[list[str]] = None
+    parametric: bool = True
+    equal_var: bool = False
+    compensate: bool = True
+    fmt: str = "pdf"                     # figure endpoint only
+    title: str = ""                      # figure y label prefix (e.g. gate name)
+
+
+def _group_stats(req: GroupStatsRequest) -> dict:
+    from .stats import METRICS, compare, group_key, sample_row
+
+    if req.metric not in METRICS:
+        raise HTTPException(status_code=400, detail=f"unknown metric {req.metric!r}")
+    if req.metric in ("median", "geo_mean") and not req.channel:
+        raise HTTPException(status_code=400, detail="MFI metrics need a channel")
+    chain = [g.model_dump() for g in req.gate_chain]
+    ids = req.sample_ids or list(STORE.samples.keys())
+
+    rows: list[dict] = []
+    values: dict[str, list[float]] = {}
+    order: list[str] = []
+    for sid in ids:
+        s = STORE.samples.get(sid)
+        if s is None:
+            continue
+        key = group_key(s, req.group_by)
+        if req.groups is not None and key not in req.groups:
+            continue
+        missing = [g["x"] for g in chain if g["x"] not in s.channel_names] + [
+            g["y"] for g in chain if g.get("y") and g["y"] not in s.channel_names
+        ]
+        if missing:
+            rows.append({"sample_id": sid, "name": s.name, "group": key,
+                         "error": f"missing channel {missing[0]}"})
+            continue
+        r = sample_row(s, chain, req.channel, req.compensate)
+        r.update({"sample_id": sid, "name": s.name, "group": key, "value": r[req.metric]})
+        rows.append(r)
+        if key not in order:
+            order.append(key)
+        if r["value"] is not None:
+            values.setdefault(key, []).append(r["value"])
+
+    if req.groups is not None:
+        order = [g for g in req.groups if g in order]
+    out = compare(values, req.parametric, req.equal_var, order)
+    label = METRICS[req.metric]
+    if req.metric in ("median", "geo_mean") and req.channel:
+        label = f"{label} — {STORE.channel_label(req.channel)}"
+    return {
+        "rows": rows,
+        "summary": out["summary"],
+        "comparison": out["comparison"],
+        "metric_label": label,
+        "_data": out["data"],
+    }
+
+
+@app.post("/api/stats/groups")
+def group_stats(req: GroupStatsRequest) -> dict:
+    """Per-sample values of a gated metric and a between-group comparison."""
+    res = _group_stats(req)
+    res.pop("_data")
+    return res
+
+
+@app.post("/api/stats/figure")
+def group_stats_figure(req: GroupStatsRequest) -> Response:
+    """Nature-style dot + mean±SEM figure with significance brackets."""
+    import io
+
+    from flowscope.plotting import apply_nature_style
+    from flowscope.plotting.figures import group_scatter
+
+    if req.fmt not in _MIME:
+        raise HTTPException(status_code=400, detail=f"unsupported format {req.fmt!r}")
+    res = _group_stats(req)
+    data = res["_data"]
+    if not data:
+        raise HTTPException(status_code=400, detail="no values to plot")
+    annotate = None
+    cmp_ = res["comparison"]
+    if cmp_ and cmp_.get("posthoc"):
+        annotate = {(p["a"], p["b"]): (p["p"] if p["p"] is not None else float("nan"))
+                    for p in cmp_["posthoc"]["pairs"]}
+    elif cmp_ and len(data) == 2:
+        a, b = list(data.keys())
+        annotate = {(a, b): cmp_["p_value"] if cmp_["p_value"] is not None else float("nan")}
+    apply_nature_style()
+    ylabel = f"{req.title} {res['metric_label']}".strip()
+    fig = group_scatter(data, ylabel=ylabel, annotate_p=annotate)
+    buf = io.BytesIO()
+    fig.savefig(buf, format=req.fmt, dpi=600, bbox_inches="tight")
+    import matplotlib.pyplot as plt
+    plt.close(fig)
+    return Response(
+        content=buf.getvalue(),
+        media_type=_MIME[req.fmt],
+        headers={"Content-Disposition": f'attachment; filename="flowscope_stats.{req.fmt}"'},
+    )
+
+
 _MIME = {
     "pdf": "application/pdf",
     "svg": "image/svg+xml",

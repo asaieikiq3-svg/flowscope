@@ -397,3 +397,30 @@ header { flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 10px; }
 .mgr-table th, .mgr-table td { padding: 2px 6px; border-bottom: 1px solid var(--border); }
 .mgr-table tr.checked td { background: rgba(76, 141, 255, 0.08); }
 .mgr-table .group-edit { width: 130px; }
+
+/* Group statistics */
+.stats-box {
+  margin-bottom: 10px; padding: 8px;
+  background: #15181f; border: 1px solid var(--border); border-radius: 8px;
+}
+.stats-panel { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.stats-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.stats-controls select { padding: 3px 6px; font-size: 12px; max-width: 260px; }
+.stats-controls button.seg { padding: 2px 8px; font-size: 12px; }
+.stats-controls .channel-picker { flex-direction: row; align-items: center; }
+.group-chips { display: flex; flex-wrap: wrap; gap: 3px; }
+button.chip {
+  padding: 1px 8px; font-size: 11px; border-radius: 10px;
+  background: #2a3a5e; color: #cfe0ff; border: 1px solid #3b4f7d;
+}
+button.chip.off { background: transparent; color: var(--muted); border-color: var(--border); text-decoration: line-through; }
+.stats-result { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+.stats-right { flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 6px; }
+.stats-test { font-size: 13px; }
+.stats-sub { margin-top: 2px; }
+.stats-actions select { padding: 2px 6px; font-size: 12px; }
+.stats-rows { flex-basis: 100%; }
+.sig { color: #ffd166; font-weight: 600; }
+.dot-plot { border: 1px solid var(--border); border-radius: 6px; background: #0b0d12; }
+.dp-tick { fill: #9aa3b2; font: 10px Arial, sans-serif; }
+.dp-label { fill: #c7ccd6; font: 11px Arial, sans-serif; }
