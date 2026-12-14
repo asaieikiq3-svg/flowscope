@@ -129,4 +129,7 @@ def histogram1d(
         "counts": counts.astype(int).tolist(),
         "x_min": float(edges[0]), "x_max": float(edges[-1]),
         "n": int(v.size),
+        # Events outside the visible range (e.g. the ~0 pile below 10^1).
+        "n_below": int(np.count_nonzero(v < lo)),
+        "n_above": int(np.count_nonzero(v > hi)),
     }

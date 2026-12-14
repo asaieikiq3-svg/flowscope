@@ -57,6 +57,8 @@ export interface HistogramData {
   x_min: number;
   x_max: number;
   n: number;
+  n_below?: number;   // events left of the visible range (off-scale low)
+  n_above?: number;   // events right of the visible range
   x_label: string;
 }
 

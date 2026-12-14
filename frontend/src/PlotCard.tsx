@@ -300,7 +300,7 @@ export function PlotCard({
         {data && editing && (
           <div className="gate-hint muted">
             {data.kind === "histogram"
-              ? "Drag to set a range; drag an edge to move one side, or inside the band to move it."
+              ? "Drag to set a range; drag an edge to move one side, or inside the band to move it. Release an edge at the plot border to make it open-ended (▶ includes off-scale events)."
               : tool === "polygon"
               ? "Click to add points; click the first point (or double-click) to close."
               : tool === "quadrant"
@@ -364,6 +364,16 @@ export function PlotCard({
         {data && (
           <p className="muted">
             {data.n.toLocaleString()} events
+            {data.kind === "histogram" && (data.n_below ?? 0) > 0 && (
+              <span title="Events left of the visible range (e.g. ~0 / negative values). An open-ended gate includes them.">
+                {" "}· ◀ {data.n_below!.toLocaleString()} off-scale low
+              </span>
+            )}
+            {data.kind === "histogram" && (data.n_above ?? 0) > 0 && (
+              <span title="Events right of the visible range.">
+                {" "}· {data.n_above!.toLocaleString()} off-scale high ▶
+              </span>
+            )}
             {spec.view ? " · zoomed (scroll to zoom, drag to pan, double-click to reset)" : " · scroll to zoom, drag to pan"}
           </p>
         )}

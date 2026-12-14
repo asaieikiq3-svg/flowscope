@@ -7,7 +7,8 @@ the DISPLAY (transformed) coordinate space of its own x/y channels:
 - rectangle: {kind, x, y, transform, x_min, x_max, y_min, y_max}
 - ellipse:   {kind, x, y, transform, cx, cy, rx, ry, angle}
 - quadrant:  {kind, x, y, transform, x_split, y_split, quadrant:"UR|UL|LR|LL"}
-- range:     {kind, x, transform, x_min, x_max}   # 1-D gate for histograms
+- range:     {kind, x, transform, x_min, x_max}   # 1-D gate for histograms;
+             x_min/x_max may be None = open-ended (-inf / +inf)
 
 ``gate_mask`` transforms the sample's channels into display space and returns a
 boolean event mask. This keeps the gating logic in one place for both the plot
@@ -39,6 +40,10 @@ def _tx(sample: Sample, channel: str, transform: str) -> np.ndarray:
     return apply_transform(sample.values(channel), transform, **TRANSFORM_DEFAULTS.get(transform, {}))
 
 
+def _edge(v, default: float) -> float:
+    return default if v is None else float(v)
+
+
 def gate_mask(sample: Sample, g: dict) -> np.ndarray:
     """Boolean event mask for a single gate spec (display-space params)."""
     kind = g.get("kind", "polygon")
@@ -46,8 +51,14 @@ def gate_mask(sample: Sample, g: dict) -> np.ndarray:
     x = _tx(sample, g["x"], transform)
 
     if kind == "range":
-        lo, hi = float(g["x_min"]), float(g["x_max"])
-        return (x >= min(lo, hi)) & (x <= max(lo, hi))
+        # A missing/None edge means "open-ended" (-inf / +inf): a gate dragged
+        # to the plot edge also catches events piled up off-scale, e.g. the
+        # ~0 / negative population that log10 clamps to its floor.
+        lo = _edge(g.get("x_min"), -np.inf)
+        hi = _edge(g.get("x_max"), np.inf)
+        if lo > hi:
+            lo, hi = hi, lo
+        return (x >= lo) & (x <= hi)
 
     y = _tx(sample, g["y"], transform)
 
