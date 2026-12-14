@@ -245,3 +245,50 @@ button.seg.active {
 }
 .export-row { display: flex; align-items: center; gap: 8px; }
 .export-check { display: flex; align-items: center; gap: 6px; color: var(--text); }
+
+/* Zoom / pan + clickable axis labels */
+.plot-stage { position: relative; display: inline-block; }
+.zoom-layer { user-select: none; }
+.axis-hotspot {
+  position: absolute;
+  background: transparent;
+  border: 1px dashed transparent;
+  border-radius: 4px;
+  padding: 0;
+  cursor: pointer;
+}
+.axis-hotspot:hover {
+  border-color: var(--accent);
+  background: rgba(76, 141, 255, 0.08);
+}
+.plot-busy {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+  font-size: 11px;
+  color: var(--muted);
+  background: rgba(11, 13, 18, 0.8);
+  padding: 1px 6px;
+  border-radius: 4px;
+  pointer-events: none;
+}
+.axis-menu {
+  position: absolute;
+  z-index: 20;
+  padding: 8px;
+  min-width: 200px;
+  background: #1a1d24;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.axis-menu-x { left: 60px; bottom: 44px; }
+.axis-menu-y { left: 28px; top: 40px; }
+.axis-menu-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}

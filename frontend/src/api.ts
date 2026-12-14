@@ -74,6 +74,9 @@ export interface PlotRequest {
   bins?: number;
   compensate?: boolean;
   parent_gates?: BackendGate[];
+  // Zoom/pan: explicit display range [lo, hi] (transformed units).
+  x_range?: [number, number];
+  y_range?: [number, number];
 }
 
 export const api = {
@@ -154,6 +157,8 @@ export const api = {
     dpi?: number;
     show_axis_labels?: boolean;
     show_count?: boolean;
+    x_range?: [number, number];
+    y_range?: [number, number];
   }): Promise<Blob> {
     const res = await fetch("/api/export", {
       method: "POST",

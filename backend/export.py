@@ -65,29 +65,58 @@ def export_figure(
     y_label: str = "",
     show_axis_labels: bool = True,
     show_count: bool = True,
+    x_range: list[float] | None = None,
+    y_range: list[float] | None = None,
 ) -> bytes:
-    """Render a Nature-styled figure for a plot and return the file bytes."""
+    """Render a Nature-styled figure for a plot and return the file bytes.
+
+    ``x_range``/``y_range`` (display units) reproduce the on-screen zoom: events
+    outside the range are dropped before binning, so the exported figure has the
+    same view and full resolution inside it.
+    """
     mask = parent_mask(sample, parent_gates) if parent_gates else None
 
     tx = _tx(sample, x, transform)
     if mask is not None:
         tx = tx[mask]
 
+    def _rng(r):
+        if r is None or len(r) != 2 or r[1] <= r[0]:
+            return None
+        return float(r[0]), float(r[1])
+
+    xr = _rng(x_range)
+    yr = _rng(y_range)
+
     if kind == "histogram":
+        if xr:
+            tx = tx[(tx >= xr[0]) & (tx <= xr[1])]
         fig = histogram(tx, bins=256, xlabel=x_label if show_axis_labels else "")
         ax = fig.axes[0]
+        if xr:
+            ax.set_xlim(*xr)
         if not show_count:
             ax.set_ylabel("")
     else:
         ty = _tx(sample, y, transform)  # type: ignore[arg-type]
         if mask is not None:
             ty = ty[mask]
+        keep = np.ones(tx.shape, dtype=bool)
+        if xr:
+            keep &= (tx >= xr[0]) & (tx <= xr[1])
+        if yr:
+            keep &= (ty >= yr[0]) & (ty <= yr[1])
+        tx, ty = tx[keep], ty[keep]
         fig = density_plot(
             tx, ty, bins=256,
             xlabel=x_label if show_axis_labels else "",
             ylabel=y_label if show_axis_labels else "",
         )
         ax = fig.axes[0]
+        if xr:
+            ax.set_xlim(*xr)
+        if yr:
+            ax.set_ylim(*yr)
         if not show_count and len(fig.axes) > 1:
             # density_plot adds a colorbar axis; hide its label if not wanted.
             fig.axes[1].set_ylabel("")

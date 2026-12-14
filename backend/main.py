@@ -117,6 +117,9 @@ class PlotRequest(BaseModel):
     bins: int = 256
     compensate: bool = True
     parent_gates: list[GateSpec] = []  # ancestor gates (gating tree)
+    # Zoom/pan: explicit display range [lo, hi] in transformed units (optional).
+    x_range: Optional[list[float]] = None
+    y_range: Optional[list[float]] = None
 
 
 class TransformInfo(BaseModel):
@@ -150,6 +153,8 @@ class ExportRequest(BaseModel):
     dpi: int = 600
     show_axis_labels: bool = True
     show_count: bool = True
+    x_range: Optional[list[float]] = None   # reproduce on-screen zoom
+    y_range: Optional[list[float]] = None
 
 
 class GateStatsResponse(BaseModel):
@@ -251,7 +256,10 @@ def plot(req: PlotRequest) -> dict:
     )
 
     if req.kind == "histogram":
-        data = histogram1d(s, req.x, transform=req.transform, bins=req.bins, mask=mask)
+        data = histogram1d(
+            s, req.x, transform=req.transform, bins=req.bins, mask=mask,
+            x_range=req.x_range,
+        )
         data["x_label"] = STORE.channel_label(req.x)
         data["kind"] = "histogram"
         return data
@@ -259,7 +267,10 @@ def plot(req: PlotRequest) -> dict:
     # density (default)
     if not req.y or req.y not in s.channel_names:
         raise HTTPException(status_code=400, detail="density needs a valid y channel")
-    data = density(s, req.x, req.y, transform=req.transform, bins=req.bins, mask=mask)
+    data = density(
+        s, req.x, req.y, transform=req.transform, bins=req.bins, mask=mask,
+        x_range=req.x_range, y_range=req.y_range,
+    )
     data["x_label"] = STORE.channel_label(req.x)
     data["y_label"] = STORE.channel_label(req.y)
     data["kind"] = "density"
@@ -357,6 +368,8 @@ def export(req: ExportRequest) -> Response:
         y_label=STORE.channel_label(req.y) if req.y else "",
         show_axis_labels=req.show_axis_labels,
         show_count=req.show_count,
+        x_range=req.x_range,
+        y_range=req.y_range,
     )
     return Response(
         content=data,
