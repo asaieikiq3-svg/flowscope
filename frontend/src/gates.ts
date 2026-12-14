@@ -12,9 +12,10 @@ export interface GateShape {
   transform: string;
   // polygon
   vertices?: number[][];
-  // rectangle / range
-  x_min?: number;
-  x_max?: number;
+  // rectangle / range. For range gates, null = open-ended (-inf / +inf):
+  // dragging an edge to the plot border also catches off-scale events.
+  x_min?: number | null;
+  x_max?: number | null;
   y_min?: number;
   y_max?: number;
   // ellipse

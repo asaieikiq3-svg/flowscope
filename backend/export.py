@@ -43,8 +43,12 @@ def _draw_gate(ax, gate: dict) -> None:
         ax.axvline(gate["x_split"], color=color, lw=0.5)
         ax.axhline(gate["y_split"], color=color, lw=0.5)
     elif kind == "range":
-        ax.axvspan(min(gate["x_min"], gate["x_max"]), max(gate["x_min"], gate["x_max"]),
-                   color=color, alpha=0.12)
+        # Open-ended edges (None) are drawn to the axis limit.
+        xl0, xl1 = ax.get_xlim()
+        a = xl0 if gate.get("x_min") is None else gate["x_min"]
+        b = xl1 if gate.get("x_max") is None else gate["x_max"]
+        ax.axvspan(min(a, b), max(a, b), color=color, alpha=0.12)
+        ax.set_xlim(xl0, xl1)
     else:  # polygon
         verts = gate.get("vertices") or []
         if len(verts) >= 3:

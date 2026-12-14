@@ -15,6 +15,12 @@ import { drawTicks } from "./axes";
 const PAD = { left: 48, right: 12, top: 12, bottom: 40 };
 const EDGE_HIT_PX = 8;
 
+// Sort the two edges; null = open-ended and always stays on its own side.
+function normalise(a: number | null, b: number | null): { lo: number | null; hi: number | null } {
+  if (a !== null && b !== null) return a <= b ? { lo: a, hi: b } : { lo: b, hi: a };
+  return { lo: a, hi: b };
+}
+
 type Drag =
   | { kind: "edge"; side: "min" | "max" }
   | { kind: "move"; lastX: number }
@@ -95,15 +101,22 @@ export function HistogramGate({
     return e.clientX - svgRef.current!.getBoundingClientRect().left;
   }
 
+  const leftPx = PAD.left;
+  const rightPx = PAD.left + plotW;
+  const clampPx = (px: number) => Math.min(rightPx, Math.max(leftPx, px));
+  // Pixel position of an edge; open (null) edges sit on the plot border.
+  const edgePx = (v: number | null, side: "min" | "max") =>
+    v === null ? (side === "min" ? leftPx : rightPx) : clampPx(toPx(v));
+
   const range =
     shape?.kind === "range" && shape.x_min !== undefined && shape.x_max !== undefined
-      ? { lo: Math.min(shape.x_min, shape.x_max), hi: Math.max(shape.x_min, shape.x_max) }
+      ? normalise(shape.x_min, shape.x_max)
       : null;
 
   function hitTest(px: number): Drag {
     if (!range) return null;
-    const a = toPx(range.lo);
-    const b = toPx(range.hi);
+    const a = edgePx(range.lo, "min");
+    const b = edgePx(range.hi, "max");
     if (Math.abs(px - a) <= EDGE_HIT_PX) return { kind: "edge", side: "min" };
     if (Math.abs(px - b) <= EDGE_HIT_PX) return { kind: "edge", side: "max" };
     if (px > a && px < b) return { kind: "move", lastX: toData(px) };
@@ -113,7 +126,7 @@ export function HistogramGate({
   function onDown(e: React.MouseEvent) {
     if (!editing) return;
     const px = localX(e);
-    if (px < PAD.left || px > PAD.left + plotW) return;
+    if (px < PAD.left - EDGE_HIT_PX || px > PAD.left + plotW + EDGE_HIT_PX) return;
     const hit = hitTest(px);
     if (hit && range && shape) {
       // Work on a normalised copy so 'min'/'max' match the visible edges.
@@ -121,6 +134,7 @@ export function HistogramGate({
       setDrag(hit);
       return;
     }
+    if (px < PAD.left || px > PAD.left + plotW) return;
     const d = toData(px);
     onShapeChange({ kind: "range", x: xChannel, transform, x_min: d, x_max: d });
     setDrag({ kind: "edge", side: "max" });
@@ -137,8 +151,10 @@ export function HistogramGate({
     if (!editing || shape?.kind !== "range") return;
     const d = toData(px);
     if (drag.kind === "move") {
+      // Open (null) edges stay open; only finite edges shift.
       const dx = d - drag.lastX;
-      onShapeChange({ ...shape, x_min: (shape.x_min ?? 0) + dx, x_max: (shape.x_max ?? 0) + dx });
+      const shift = (v: number | null | undefined) => (v == null ? null : v + dx);
+      onShapeChange({ ...shape, x_min: shift(shape.x_min), x_max: shift(shape.x_max) });
       setDrag({ kind: "move", lastX: d });
     } else if (drag.side === "min") {
       onShapeChange({ ...shape, x_min: d });
@@ -151,8 +167,11 @@ export function HistogramGate({
     if (!drag) return;
     setDrag(null);
     if (shape?.kind === "range") {
-      const lo = Math.min(shape.x_min ?? 0, shape.x_max ?? 0);
-      const hi = Math.max(shape.x_min ?? 0, shape.x_max ?? 0);
+      let { lo, hi } = normalise(shape.x_min ?? null, shape.x_max ?? null);
+      // An edge released at (or beyond) the plot border becomes open-ended, so
+      // the gate also catches events off-scale on that side (FlowJo-style).
+      if (lo !== null && toPx(lo) <= leftPx + EDGE_HIT_PX) lo = null;
+      if (hi !== null && toPx(hi) >= rightPx - EDGE_HIT_PX) hi = null;
       onShapeChange({ ...shape, x_min: lo, x_max: hi });
       onFinish();
     }
@@ -160,8 +179,9 @@ export function HistogramGate({
 
   const overlay: React.ReactNode[] = [];
   if (range) {
-    const a = toPx(range.lo);
-    const b = toPx(range.hi);
+    const a = edgePx(range.lo, "min");
+    const b = edgePx(range.hi, "max");
+    const mid = PAD.top + plotH / 2;
     overlay.push(
       <rect key="band" x={a} y={PAD.top} width={Math.max(0, b - a)} height={plotH}
         fill="rgba(76,141,255,0.15)" style={{ pointerEvents: "none" }} />,
@@ -170,6 +190,19 @@ export function HistogramGate({
       <line key="l2" x1={b} y1={PAD.top} x2={b} y2={PAD.top + plotH}
         stroke="#ffd166" strokeWidth={2} style={{ pointerEvents: "none" }} />
     );
+    // Arrow marks an open-ended side (includes everything beyond the border).
+    if (range.lo === null) {
+      overlay.push(
+        <path key="openL" d={`M ${a - 2} ${mid} l 9 -6 v 12 z`} fill="#ffd166"
+          style={{ pointerEvents: "none" }}><title>Open-ended: includes all events below</title></path>
+      );
+    }
+    if (range.hi === null) {
+      overlay.push(
+        <path key="openR" d={`M ${b + 2} ${mid} l -9 -6 v 12 z`} fill="#ffd166"
+          style={{ pointerEvents: "none" }}><title>Open-ended: includes all events above</title></path>
+      );
+    }
   }
 
   const cursor = !editing
