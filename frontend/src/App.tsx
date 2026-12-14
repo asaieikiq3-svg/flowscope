@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
-import { api, type SampleMeta } from "./api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, type SampleMeta, type SessionInfo } from "./api";
+import { SessionPanel } from "./SessionPanel";
 import { SampleTree } from "./SampleTree";
 import { SampleManager } from "./SampleManager";
 import { FolderBrowser } from "./FolderBrowser";
 import { collectDropped, uploadFile } from "./dropload";
-import { PlotPanel } from "./PlotPanel";
+import { type PanelState, PlotPanel } from "./PlotPanel";
 
 // Layout: compact load bar on top, an optional "Manage samples" section
 // (groups / subgroups / markers), then a sample browser sidebar next to the
@@ -21,13 +22,67 @@ export function App() {
   const [active, setActive] = useState<{ id: string; n: number } | null>(null);
   const [labelsRev, setLabelsRev] = useState(0);
 
-  // Check the backend is reachable at startup.
+  // --- sessions -----------------------------------------------------------
+  const [sessionOpen, setSessionOpen] = useState(false);
+  const [restore, setRestore] = useState<{ state: PanelState; n: number } | null>(null);
+  const [autoOffer, setAutoOffer] = useState<SessionInfo | null>(null);
+  const panelRef = useRef<PanelState | null>(null);
+  const samplesRef = useRef<SampleMeta[]>([]);
+  samplesRef.current = samples;
+  const autoTimer = useRef<number | undefined>(undefined);
+  const restoringRef = useRef(false);
+
+  // Autosave a few seconds after the last change (plots, gates, groups...).
+  function scheduleAutosave() {
+    window.clearTimeout(autoTimer.current);
+    autoTimer.current = window.setTimeout(() => {
+      if (restoringRef.current || samplesRef.current.length === 0 || !panelRef.current) return;
+      api.saveSession("_autosave", { panel: panelRef.current }).catch(() => {});
+    }, 4000);
+  }
+
+  async function saveSession(name: string): Promise<string> {
+    try {
+      const r = await api.saveSession(name, { panel: panelRef.current });
+      return `Saved "${r.name}" (${r.saved_at})`;
+    } catch (e) {
+      return `Error: ${(e as Error).message}`;
+    }
+  }
+
+  async function openSession(name: string) {
+    if (samplesRef.current.length > 0 && !window.confirm(`Open "${name}"? The current work is replaced (it is in the autosave).`)) return;
+    restoringRef.current = true;
+    setLoading(true);
+    setStatus(`Opening session "${name}" (re-reading files)…`);
+    try {
+      const r = await api.loadSession(name);
+      await refresh();
+      setActive(null);
+      setRestore((prev) => ({ state: r.ui?.panel ?? { specs: [], gates: [], cols: 2 }, n: (prev?.n ?? 0) + 1 }));
+      setStatus(`Opened "${name}" (${r.saved_at}) · ${r.count} sample(s)` + (r.warnings.length ? ` · ⚠ ${r.warnings.join("; ")}` : ""));
+      setSessionOpen(false);
+      setAutoOffer(null);
+    } catch (e) {
+      setStatus(`Error: ${(e as Error).message}`);
+    } finally {
+      setLoading(false);
+      restoringRef.current = false;
+    }
+  }
+
+  // Check the backend is reachable at startup; offer the last autosave when
+  // the API was restarted (no samples loaded).
   useEffect(() => {
     api
       .health()
       .then((h) => {
         setBackendOk(true);
         if (h.samples > 0) refresh();
+        api.sessions().then((l) => {
+          const a = l.find((s) => s.name === "_autosave");
+          if (a && a.n_samples > 0) setAutoOffer(a);
+        }).catch(() => {});
       })
       .catch(() => setBackendOk(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -35,6 +90,7 @@ export function App() {
 
   async function refresh() {
     setSamples(await api.samples());
+    scheduleAutosave();
   }
 
   async function onLoad() {
@@ -146,6 +202,14 @@ export function App() {
           >
             ⚙ Manage samples
           </button>
+          <button
+            className={sessionOpen ? "seg active" : "seg"}
+            onClick={() => setSessionOpen(!sessionOpen)}
+            disabled={backendOk === false}
+            title="Save / open the whole work (data, groups, plots, gates)"
+          >
+            💾 Session
+          </button>
         </div>
         <span className="muted">
           {samples.length} samples · {totalEvents.toLocaleString()} events
@@ -157,6 +221,20 @@ export function App() {
         <div className="banner error">
           Backend not reachable. Is the Python API running on port 8000?
         </div>
+      )}
+
+      {autoOffer && (
+        <div className="banner info">
+          Autosaved work found ({autoOffer.saved_at}, {autoOffer.n_samples} samples, {autoOffer.n_plots} plots, {autoOffer.n_gates} gates).{" "}
+          <button className="seg" onClick={() => openSession("_autosave")} disabled={loading}>Restore</button>{" "}
+          <button className="link-btn" onClick={() => setAutoOffer(null)}>dismiss</button>
+        </div>
+      )}
+
+      {sessionOpen && (
+        <section className="panel">
+          <SessionPanel onSave={saveSession} onOpen={openSession} onClose={() => setSessionOpen(false)} />
+        </section>
       )}
 
       {browseOpen && (
@@ -173,7 +251,7 @@ export function App() {
           <SampleManager
             samples={samples}
             onChanged={refresh}
-            onLabelsChanged={() => setLabelsRev((r) => r + 1)}
+            onLabelsChanged={() => { setLabelsRev((r) => r + 1); scheduleAutosave(); }}
           />
         </section>
       )}
@@ -183,7 +261,13 @@ export function App() {
           <SampleTree samples={samples} activeId={active?.id ?? null} onPick={pick} />
         </aside>
         <section className="panel main">
-          <PlotPanel samples={samples} activeSample={active} rev={labelsRev} />
+          <PlotPanel
+            samples={samples}
+            activeSample={active}
+            rev={labelsRev}
+            restore={restore}
+            onState={(s) => { panelRef.current = s; scheduleAutosave(); }}
+          />
         </section>
       </div>
     </div>

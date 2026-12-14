@@ -5,6 +5,14 @@ import { type Gate, type GateShape, toShape, treeOrder } from "./gates";
 import { GateManager } from "./GateManager";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { StatsPanel } from "./StatsPanel";
+import { OverlayPanel } from "./OverlayPanel";
+
+// Everything about the plots that a saved session stores.
+export interface PanelState {
+  specs: PlotSpec[];
+  gates: Gate[];
+  cols: number;
+}
 
 // Manages a grid of plots and the central list of gates. Each plot references a
 // parent gate by id (or none); gates carry a running number ("Gate 1", ...).
@@ -16,10 +24,14 @@ export function PlotPanel({
   samples,
   activeSample,
   rev = 0,
+  restore,
+  onState,
 }: {
   samples: SampleMeta[];
   activeSample: { id: string; n: number } | null;   // n changes on every pick
   rev?: number;
+  restore?: { state: PanelState; n: number } | null;  // session restore (n changes per restore)
+  onState?: (s: PanelState) => void;                  // reports state for saving
 }) {
   const [specs, setSpecs] = useState<PlotSpec[]>([]);
   const [gates, setGates] = useState<Gate[]>([]);
@@ -32,10 +44,41 @@ export function PlotPanel({
   const [dragId, setDragId] = useState<number | null>(null);
   const [overPid, setOverPid] = useState<number | null>(null); // drop target highlight
   const [statsOpen, setStatsOpen] = useState(false);
+  const [overlayOpen, setOverlayOpen] = useState(false);
 
   useEffect(() => {
     api.transforms().then((r) => setTransforms(r.transforms)).catch(() => {});
   }, []);
+
+  // --- session save / restore -----------------------------------------
+  useEffect(() => {
+    onState?.({ specs, gates, cols });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [specs, gates, cols]);
+
+  useEffect(() => {
+    if (!restore) return;
+    const st = restore.state;
+    const sp = st.specs ?? [];
+    const gs = st.gates ?? [];
+    setSpecs(sp);
+    setGates(gs);
+    setCols(st.cols ?? 2);
+    setSeq(Math.max(0, ...sp.map((s) => s.pid)));
+    ownRef.current = new Map(sp.filter((s) => s.ownGateId).map((s) => [s.pid, s.ownGateId as string]));
+    idSeqRef.current = Math.max(0, ...gs.map((g) => Number(/^gate-(\d+)$/.exec(g.id)?.[1] ?? 0)));
+  }, [restore]);
+
+  // A plot whose sample is gone (e.g. not found when restoring) shows the first sample.
+  useEffect(() => {
+    if (samples.length === 0) return;
+    const ids = new Set(samples.map((s) => s.id));
+    setSpecs((prev) =>
+      prev.some((s) => !ids.has(s.sampleId))
+        ? prev.map((s) => (ids.has(s.sampleId) ? s : { ...s, sampleId: samples[0].id }))
+        : prev
+    );
+  }, [samples]);
 
   // Sample picked in the browser -> show it in every plot.
   useEffect(() => {
@@ -231,6 +274,13 @@ export function PlotPanel({
         >
           🧬 Gates ({gates.length})
         </button>
+        <button
+          className={overlayOpen ? "seg active" : "seg"}
+          title="Overlay histograms of several samples or groups"
+          onClick={() => setOverlayOpen(!overlayOpen)}
+        >
+          〰 Overlay
+        </button>
         <span className="spacer" />
         <label className="muted">Columns</label>
         <select value={cols} onChange={(e) => setCols(Number(e.target.value))}>
@@ -252,6 +302,14 @@ export function PlotPanel({
         </div>
       )}
 
+      {overlayOpen && (
+        <div className="stats-box">
+          <ErrorBoundary>
+            <OverlayPanel samples={samples} gates={gates} />
+          </ErrorBoundary>
+        </div>
+      )}
+
       {statsOpen && (
         <div className="stats-box">
           <ErrorBoundary>
@@ -269,7 +327,8 @@ export function PlotPanel({
         >
           {specs.map((spec, i) => (
             <div
-              key={spec.pid}
+              // Remount cards after a session restore so they re-read their gates.
+              key={`${restore?.n ?? 0}-${spec.pid}`}
               className={
                 "plot-cell" +
                 (dragId === spec.pid ? " dragging" : "") +
