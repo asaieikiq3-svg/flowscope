@@ -45,12 +45,27 @@ def _series_values(sample_ids: Sequence[str], channel: str, transform: str,
     return np.concatenate(disp), np.concatenate(raw), skipped
 
 
+def _smooth(y: np.ndarray, sigma: float) -> np.ndarray:
+    """Gaussian smoothing of a binned curve (sigma in bins), area-preserving."""
+    if sigma <= 0 or y.size < 3:
+        return y
+    r = int(min(max(1, round(3 * sigma)), y.size - 1))
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2)
+    k /= k.sum()
+    # Reflect at the edges so the ends do not droop.
+    padded = np.pad(y, r, mode="reflect")
+    return np.convolve(padded, k, mode="valid")
+
+
 def overlay(series: list[dict], channel: str, transform: str, chain: list[dict],
             bins: int = 256, x_range: Optional[Sequence[float]] = None,
-            normalize: str = "max", compensate: bool = True) -> dict:
-    """``series``: [{label, sample_ids}]. ``normalize``: none | max | area."""
+            normalize: str = "max", compensate: bool = True, smooth: float = 0.0) -> dict:
+    """``series``: [{label, sample_ids}]. ``normalize``: none | max | area.
+    ``smooth``: Gaussian sigma in bins applied before normalisation."""
     vals = []
+    all_ids: list[str] = []
     for sr in series:
+        all_ids.extend(sr.get("sample_ids") or [])
         d, r, skipped = _series_values(sr.get("sample_ids") or [], channel, transform, chain, compensate)
         d = d[np.isfinite(d)]
         vals.append((sr.get("label", ""), d, r, skipped))
@@ -72,7 +87,7 @@ def overlay(series: list[dict], channel: str, transform: str, chain: list[dict],
     out = []
     for label, d, r, skipped in vals:
         counts, _ = np.histogram(d, bins=edges)
-        y = counts.astype(float)
+        y = _smooth(counts.astype(float), float(smooth))
         if normalize == "max" and y.max() > 0:
             y = 100.0 * y / y.max()           # % of mode, like FlowJo
         elif normalize == "area" and y.sum() > 0:
@@ -89,12 +104,14 @@ def overlay(series: list[dict], channel: str, transform: str, chain: list[dict],
         "edges": edges.tolist(),
         "x_min": lo, "x_max": hi,
         "series": out,
-        "x_label": STORE.channel_label(channel),
+        # Different markers on this detector across panels -> show them all.
+        "x_label": " / ".join(STORE.labels_for(channel, all_ids)) or STORE.channel_label(channel),
         "y_label": {"none": "Count", "max": "% of max", "area": "Density"}.get(normalize, "Count"),
     }
 
 
-def overlay_figure(res: dict, transform: str, fmt: str, offset: bool, fill: bool) -> bytes:
+def overlay_figure(res: dict, transform: str, fmt: str, offset: bool, fill: bool,
+                   colors: Optional[Sequence[str]] = None, line_width: float = 0.75) -> bytes:
     """Nature-style overlay figure from an ``overlay()`` result."""
     import io
 
@@ -107,13 +124,13 @@ def overlay_figure(res: dict, transform: str, fmt: str, offset: bool, fill: bool
     centers = 0.5 * (edges[:-1] + edges[1:])
     peak = max((max(s["y"]) if s["y"] else 0) for s in res["series"]) or 1.0
     # Skip black (first Wong colour) so curves stay distinguishable from axes.
-    palette = WONG_PALETTE[1:] + WONG_PALETTE[:1]
+    palette = list(colors) if colors else WONG_PALETTE[1:] + WONG_PALETTE[:1]
     n = len(res["series"])
     for i, s in enumerate(res["series"]):
         y = np.asarray(s["y"], float)
         base = (n - 1 - i) * peak * 0.6 if offset else 0.0
         c = palette[i % len(palette)]
-        ax.plot(centers, y + base, color=c, linewidth=0.75, label=s["label"])
+        ax.plot(centers, y + base, color=c, linewidth=line_width, label=s["label"])
         if fill:
             ax.fill_between(centers, base, y + base, color=c, alpha=0.2, linewidth=0)
     ax.set_xlim(edges[0], edges[-1])

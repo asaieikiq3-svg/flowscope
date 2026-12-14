@@ -8,7 +8,8 @@ import {
   type StatsMetric,
 } from "./api";
 import { ChannelPicker } from "./ChannelPicker";
-import { type Gate, resolveChain } from "./gates";
+import { type Gate, nOverrides, resolveChain } from "./gates";
+import { colorAt, colorsFor, PaletteEditor, usePalette } from "./palette";
 
 // Group statistics: pick a gate (population) and a metric (% / count / MFI),
 // compare it between groups. Every sample is gated with the same (shared) gate
@@ -22,7 +23,6 @@ const METRICS: { id: StatsMetric; label: string }[] = [
   { id: "geo_mean", label: "Geo-mean MFI" },
 ];
 
-const PALETTE = ["#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7", "#999999"];
 
 function groupKey(s: SampleMeta, by: GroupBy): string {
   const g = s.group ?? "ungrouped";
@@ -67,6 +67,8 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [groupsOff, setGroupsOff] = useState<Set<string>>(new Set());
   const [subsOff, setSubsOff] = useState<Set<string>>(new Set());
+  const [originsOff, setOriginsOff] = useState<Set<string>>(new Set());
+  const [colors, setColors] = usePalette("stats");
   const [order, setOrder] = useState<string[]>([]);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [sig, setSig] = useState<"off" | "stars" | "p">("stars");
@@ -85,8 +87,10 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
   // subgroup "Control" only + compare by group = 0h vs 2h vs 12h.
   const allGroupNames = [...new Set(samples.map((s) => s.group ?? "ungrouped"))];
   const allSubNames = [...new Set(samples.map((s) => s.subgroup ?? "—"))];
+  const allOrigins = [...new Set(samples.map((s) => s.origin ?? "—"))];
   const filtered = samples.filter(
-    (s) => !groupsOff.has(s.group ?? "ungrouped") && !subsOff.has(s.subgroup ?? "—")
+    (s) => !groupsOff.has(s.group ?? "ungrouped") && !subsOff.has(s.subgroup ?? "—") &&
+      !originsOff.has(s.origin ?? "—")
   );
   // Compared categories, in the user's drag order, then first-seen order.
   const seen = [...new Set(filtered.map((s) => groupKey(s, groupBy)))];
@@ -107,6 +111,8 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
     groups,
     filter_groups: groupsOff.size ? allGroupNames.filter((g) => !groupsOff.has(g)) : undefined,
     filter_subgroups: subsOff.size ? allSubNames.filter((g) => !subsOff.has(g)) : undefined,
+    filter_origins: originsOff.size ? allOrigins.filter((g) => !originsOff.has(g)) : undefined,
+    colors: colorsFor(colors, groups.length),
     parametric,
     equal_var: equalVar,
     sig,
@@ -195,7 +201,7 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
           ))}
         </div>
         {needsChannel && samples[0] && (
-          <ChannelPicker sampleId={samples[0].id} label="MFI channel" value={channel} onChange={setChannel} />
+          <ChannelPicker sampleId="*" label="MFI channel" value={channel} onChange={setChannel} />
         )}
       </div>
 
@@ -219,6 +225,8 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
             names={allGroupNames}
             off={groupsOff}
             onToggle={(v) => setGroupsOff((s) => toggleIn(s, v))}
+            onAll={() => setGroupsOff(new Set())}
+            onNone={() => setGroupsOff(new Set(allGroupNames))}
           />
         )}
         {groupBy !== "subgroup" && (
@@ -227,6 +235,18 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
             names={allSubNames}
             off={subsOff}
             onToggle={(v) => setSubsOff((s) => toggleIn(s, v))}
+            onAll={() => setSubsOff(new Set())}
+            onNone={() => setSubsOff(new Set(allSubNames))}
+          />
+        )}
+        {allOrigins.length > 1 && (
+          <FilterChips
+            label="within folders"
+            names={allOrigins}
+            off={originsOff}
+            onToggle={(v) => setOriginsOff((s) => toggleIn(s, v))}
+            onAll={() => setOriginsOff(new Set())}
+            onNone={() => setOriginsOff(new Set(allOrigins))}
           />
         )}
       </div>
@@ -235,6 +255,8 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
         <span className="muted" title="Click to include / exclude, drag to reorder (the first one is the reference for 'vs first')">
           Order
         </span>
+        <button className="link-btn" onClick={() => setExcluded(new Set())}>all</button>
+        <button className="link-btn" onClick={() => setExcluded(new Set(allGroups))}>none</button>
         <div className="group-chips">
           {allGroups.map((g) => (
             <button
@@ -248,6 +270,7 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
               onDrop={(e) => { e.preventDefault(); reorder(g); }}
               onDragEnd={() => setDragKey(null)}
             >
+              {!excluded.has(g) && <span className="swatch" style={{ background: colorAt(colors, groups.indexOf(g)) }} />}
               {g}
             </button>
           ))}
@@ -286,6 +309,23 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
         )}
       </div>
 
+      <PaletteEditor colors={colors} onChange={setColors} labels={groups} />
+
+      {res && needsChannel && res.channel_labels.length > 1 && (
+        <div className="banner error">
+          ⚠ {channel} carries different markers in different samples ({res.channel_labels.join(" / ")}) —
+          probably different antibody panels. Use "within folders" (or groups) to compare only samples with the same panel.
+        </div>
+      )}
+      {res && res.rows.some((r) => r.error) && (
+        <div className="banner info">
+          {res.rows.filter((r) => r.error).length} sample(s) skipped (missing channels, e.g. another panel) — see per-sample values.
+        </div>
+      )}
+      {chain.some((g) => g.overrides) && (
+        <div className="muted">Per-sample ranges in use: {gates.filter((g) => nOverrides(g) > 0).map((g) => `${g.name} (${nOverrides(g)})`).join(", ")}</div>
+      )}
+
       {err && <div className="banner error">Error: {err}</div>}
       {needsChannel && !channel && <p className="muted">Pick the MFI channel.</p>}
       <div className="mgr-row">
@@ -296,7 +336,7 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
       {res && (
         <div className={busy ? "stats-result stale" : "stats-result"}>
           <div className="stats-left">
-            <DotPlot res={res} sig={sig} />
+            <DotPlot res={res} sig={sig} colors={colors} />
           </div>
           <div className="stats-right">
             <div className="stats-test">
@@ -351,19 +391,20 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
             <div className="mgr-table-wrap stats-rows">
               <table className="mgr-table">
                 <thead>
-                  <tr><th>Sample</th><th>Group</th><th>Total</th><th>Parent</th><th>Gate</th><th>% parent</th><th>% total</th><th>Median</th><th>Geo-mean</th></tr>
+                  <tr><th>Sample</th><th>Group</th><th>Total</th><th>Parent</th><th>Gate</th><th>% parent</th><th>% total</th><th>Median</th><th>Geo-mean</th><th>Channel</th></tr>
                 </thead>
                 <tbody>
                   {res.rows.map((r) => (
                     <tr key={r.sample_id}>
                       <td className="sample-name">{r.name}</td><td>{r.group}</td>
                       {r.error ? (
-                        <td colSpan={7} className="muted">{r.error}</td>
+                        <td colSpan={8} className="muted">{r.error}</td>
                       ) : (
                         <>
                           <td>{r.n_total?.toLocaleString()}</td><td>{r.n_parent?.toLocaleString()}</td>
                           <td>{r.n_gate?.toLocaleString()}</td><td>{fmt(r.percent_parent)}</td>
                           <td>{fmt(r.percent_total)}</td><td>{fmt(r.median, 1)}</td><td>{fmt(r.geo_mean, 1)}</td>
+                          <td className="muted">{r.channel_label ?? ""}</td>
                         </>
                       )}
                     </tr>
@@ -388,7 +429,7 @@ function saveBlob(blob: Blob, name: string) {
 }
 
 // Quick on-screen dot plot: points per sample + mean ± SEM per group.
-function DotPlot({ res, sig }: { res: GroupStatsResult; sig: "off" | "stars" | "p" }) {
+function DotPlot({ res, sig, colors }: { res: GroupStatsResult; sig: "off" | "stars" | "p"; colors: string[] }) {
   const W = 340, H = 260, L = 60, R = 10, T = 12, B = 44;
   const groups = res.summary.map((s) => s.group);
   const pts = res.rows.filter((r) => r.value != null && isFinite(r.value) && groups.includes(r.group));
@@ -423,7 +464,7 @@ function DotPlot({ res, sig }: { res: GroupStatsResult; sig: "off" | "stars" | "
       ))}
       {groups.map((g, i) => {
         const s = res.summary[i];
-        const c = PALETTE[i % PALETTE.length];
+        const c = colorAt(colors, i);
         return (
           <g key={g}>
             {pts.filter((r) => r.group === g).map((r) => (
@@ -484,15 +525,21 @@ function FilterChips({
   names,
   off,
   onToggle,
+  onAll,
+  onNone,
 }: {
   label: string;
   names: string[];
   off: Set<string>;
   onToggle: (v: string) => void;
+  onAll: () => void;
+  onNone: () => void;
 }) {
   return (
     <span className="filter-chips">
       <span className="muted">{label}</span>
+      <button className="link-btn" title="Select all" onClick={onAll}>all</button>
+      <button className="link-btn" title="Deselect all" onClick={onNone}>none</button>
       <span className="group-chips">
         {names.map((n) => (
           <button key={n} className={off.has(n) ? "chip off" : "chip"} title="Click to include / exclude" onClick={() => onToggle(n)}>

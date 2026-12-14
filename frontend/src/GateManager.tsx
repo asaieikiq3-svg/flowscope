@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import type { SampleMeta } from "./api";
 import type { PlotSpec } from "./PlotCard";
-import { type Gate, treeOrder } from "./gates";
+import { type Gate, nOverrides, treeOrder } from "./gates";
 
 // Gate list (tree order): rename, see where each gate is used, delete (with
 // the gates below it), and renumber "Gate N" names after deletions.
@@ -14,13 +15,24 @@ export function GateManager({
   onRename,
   onDelete,
   onRenumber,
+  samples,
+  onResetAll,
+  onResetSample,
+  onResetEverything,
 }: {
   gates: Gate[];
   specs: PlotSpec[];
   onRename: (id: string, name: string) => void;
   onDelete: (id: string) => void;
   onRenumber: () => void;
+  samples: SampleMeta[];
+  onResetAll: (gateId: string) => void;
+  onResetSample: (gateId: string, sampleId: string) => void;
+  onResetEverything: () => void;
 }) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const nameOf = (sid: string) => samples.find((s) => s.id === sid)?.name ?? sid;
+  const totalAdjusted = gates.reduce((a, g) => a + nOverrides(g), 0);
   const rows = treeOrder(gates);
   const plotNo = (pid: number) => specs.findIndex((s) => s.pid === pid) + 1;
 
@@ -35,10 +47,15 @@ export function GateManager({
         <button className="seg" title='Rename "Gate N" gates to 1, 2, 3… in tree order' onClick={onRenumber}>
           Renumber
         </button>
+        {totalAdjusted > 0 && (
+          <button className="seg" title="Every gate back to its common range for all samples" onClick={onResetEverything}>
+            ↺ Reset all per-sample ranges
+          </button>
+        )}
       </div>
       <table className="mgr-table">
         <thead>
-          <tr><th>Name</th><th>Shape</th><th>Channels</th><th>Drawn on</th><th>Parent of</th><th></th></tr>
+          <tr><th>Name</th><th>Shape</th><th>Channels</th><th>Drawn on</th><th>Parent of</th><th>Per-sample</th><th></th></tr>
         </thead>
         <tbody>
           {rows.map(({ gate: g, depth }) => {
@@ -54,6 +71,28 @@ export function GateManager({
                 <td className="muted">{g.x}{g.y ? ` × ${g.y}` : ""} · {g.transform}</td>
                 <td className="muted">{owner ? `Plot ${plotNo(owner.pid)}` : "— (plot deleted)"}</td>
                 <td className="muted">{users.length ? users.map((u) => `Plot ${plotNo(u.pid)}`).join(", ") : "—"}</td>
+                <td>
+                  {nOverrides(g) === 0 ? (
+                    <span className="muted">common</span>
+                  ) : (
+                    <>
+                      <button className="link-btn" onClick={() => setOpenId(openId === g.id ? null : g.id)}>
+                        {nOverrides(g)} adjusted {openId === g.id ? "▾" : "▸"}
+                      </button>{" "}
+                      <button className="link-btn" title="All samples back to the common range" onClick={() => onResetAll(g.id)}>↺ unify</button>
+                      {openId === g.id && (
+                        <ul className="override-list">
+                          {Object.keys(g.overrides ?? {}).map((sid) => (
+                            <li key={sid}>
+                              {nameOf(sid)}{" "}
+                              <button className="link-btn" onClick={() => onResetSample(g.id, sid)}>↺</button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </>
+                  )}
+                </td>
                 <td><button className="icon-btn danger" title="Delete this gate (and the gates below it)" onClick={() => onDelete(g.id)}>🗑</button></td>
               </tr>
             );

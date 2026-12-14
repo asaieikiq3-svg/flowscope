@@ -25,6 +25,9 @@ class Store:
     loaded_paths: list[str] = field(default_factory=list)
     marker_names: dict[str, str] = field(default_factory=dict)      # detector -> marker
     fluor_names: dict[str, str] = field(default_factory=dict)       # detector -> fluor
+    # Per folder/.atx (origin) overrides: origin -> detector -> name.
+    origin_markers: dict[str, dict[str, str]] = field(default_factory=dict)
+    origin_fluors: dict[str, dict[str, str]] = field(default_factory=dict)
     # Maps an immutable load key -> assigned id, so re-loading the same file
     # returns the SAME id and does not create duplicates.
     _key_to_id: dict[str, str] = field(default_factory=dict)
@@ -113,6 +116,23 @@ class Store:
             n += 1
         return n
 
+    def assign(self, field_name: str, values: dict[str, str]) -> int:
+        """Set group or subgroup per sample (sid -> value)."""
+        n = 0
+        for sid, v in values.items():
+            s = self.samples.get(sid)
+            if s is None:
+                continue
+            v = (v or "").strip()
+            if field_name == "group":
+                if v:
+                    s.group = v
+                    n += 1
+            else:
+                s.subgroup = v or None
+                n += 1
+        return n
+
     # -- sessions ----------------------------------------------------------
 
     def _record(self, op: dict) -> None:
@@ -128,6 +148,7 @@ class Store:
                 for sid, s in self.samples.items()
             },
             "marker_names": dict(self.marker_names),
+            "origin_markers": {k: dict(v) for k, v in self.origin_markers.items()},
         }
 
     def restore(self, snap: dict) -> tuple[int, list[str]]:
@@ -145,6 +166,8 @@ class Store:
             self._comp_cache.clear()
             self.marker_names.clear()
             self.fluor_names.clear()
+            self.origin_markers.clear()
+            self.origin_fluors.clear()
         warnings: list[str] = []
         for op in snap.get("load_ops", []):
             p = op.get("path", "")
@@ -170,6 +193,8 @@ class Store:
         if missing:
             warnings.append(f"{missing} saved sample(s) were not found again")
         self.marker_names.update(snap.get("marker_names") or {})
+        for o, m in (snap.get("origin_markers") or {}).items():
+            self.origin_markers.setdefault(o, {}).update(m)
         return len(self.samples), warnings
 
     def _load_one(self, p: str, folder: Optional[str]) -> list[str]:
@@ -200,14 +225,20 @@ class Store:
         self._key_to_id[key] = sid
         sample.sample_id = sid
         self.samples[sid] = sample
-        # Auto-extract marker + fluorophore from each detector's label.
+        # Auto-extract marker + fluorophore from each detector's label, per
+        # folder/.atx (origin): different antibody panels can put different
+        # markers on the same detector (BL1 = CD4 in one folder, CD8 in another).
+        om = self.origin_markers.setdefault(origin, {})
+        of = self.origin_fluors.setdefault(origin, {})
         for c in sample.channels:
             det, _ = split_channel(c.name)
-            if det in self.fluor_names:
-                continue
             marker, fluor = parse_label(c.label or c.name)
-            self.fluor_names[det] = fluor
-            self.marker_names.setdefault(det, marker)
+            if det not in of:
+                of[det] = fluor
+                om.setdefault(det, marker)
+            if det not in self.fluor_names:
+                self.fluor_names[det] = fluor
+                self.marker_names.setdefault(det, marker)
         return sid
 
     # -- uploads (drag & drop) -------------------------------------------
@@ -259,9 +290,44 @@ class Store:
 
     # -- queries ---------------------------------------------------------
 
-    def detector_label(self, detector: str) -> str:
-        marker = self.marker_names.get(detector, "")
-        fluor = self.fluor_names.get(detector, "")
+    def marker_of(self, detector: str, origin: Optional[str] = None) -> str:
+        om = self.origin_markers.get(origin or "", None) if origin else None
+        if om is not None and detector in om:
+            return om[detector]
+        return self.marker_names.get(detector, "")
+
+    def fluor_of(self, detector: str, origin: Optional[str] = None) -> str:
+        of = self.origin_fluors.get(origin or "", None) if origin else None
+        if of is not None and detector in of:
+            return of[detector]
+        return self.fluor_names.get(detector, "")
+
+    def set_marker(self, detector: str, marker: str, origin: Optional[str] = None) -> None:
+        """Set a marker name for one folder, or (origin None) for all folders."""
+        if origin:
+            self.origin_markers.setdefault(origin, {})[detector] = marker
+            return
+        self.marker_names[detector] = marker
+        for om in self.origin_markers.values():
+            if detector in om:
+                om[detector] = marker
+
+    def labels_for(self, raw_name: str, sample_ids) -> list[str]:
+        """Distinct labels of a channel over samples (more than one = the
+        channel carries different markers in different panels)."""
+        out: list[str] = []
+        for sid in sample_ids:
+            s = self.samples.get(sid)
+            if s is None or raw_name not in s.channel_names:
+                continue
+            lab = self.channel_label(raw_name, s.origin)
+            if lab not in out:
+                out.append(lab)
+        return out
+
+    def detector_label(self, detector: str, origin: Optional[str] = None) -> str:
+        marker = self.marker_of(detector, origin)
+        fluor = self.fluor_of(detector, origin)
         if marker and fluor:
             return f"{marker} ({fluor})"
         if marker:
@@ -270,9 +336,9 @@ class Store:
             return f"{detector} ({fluor})"
         return detector
 
-    def channel_label(self, raw_name: str) -> str:
+    def channel_label(self, raw_name: str, origin: Optional[str] = None) -> str:
         det, param = split_channel(raw_name)
-        base = self.detector_label(det)
+        base = self.detector_label(det, origin)
         if base == det:
             return raw_name
         return f"{base}-{param}" if param else base

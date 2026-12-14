@@ -4,12 +4,14 @@ import { ChannelPicker } from "./ChannelPicker";
 import { drawTicks, PAD } from "./axes";
 import { type Gate, resolveChain } from "./gates";
 import { matchesQuery } from "./SampleTree";
+import { colorAt, colorsFor, PaletteEditor, usePalette } from "./palette";
+
+// On the dark screen, pure black curves would be invisible.
+const screenColor = (c: string) => (/^#0{3}(0{3})?$/i.test(c) ? "#bbbbbb" : c);
 
 // Histogram overlay: several samples (or pooled groups) on one axis, gated
 // with the same (shared) gate chain, normalised to % of max by default.
 
-// Wong palette, same order as the exported figure (black last; shown light grey on screen).
-const PALETTE = ["#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7", "#bbbbbb"];
 const W = 560;
 const H = 300;
 
@@ -31,6 +33,10 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [fmt, setFmt] = useState("pdf");
+  const [bins, setBins] = useState(128);
+  const [smooth, setSmooth] = useState(1.5);      // Gaussian sigma in bins
+  const [lineWidth, setLineWidth] = useState(0.75);
+  const [colors, setColors] = usePalette("overlay");
 
   useEffect(() => {
     api.transforms().then((r) => setTransforms(r.transforms)).catch(() => {});
@@ -62,7 +68,10 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
   );
   const chain = gateId ? resolveChain(gates, gateId) : [];
   const xRange: [number, number] | undefined = transform === "log10" ? range : undefined;
-  const req = channel ? { series, channel, transform, gate_chain: chain, x_range: xRange, normalize } : null;
+  const req = channel
+    ? { series, channel, transform, gate_chain: chain, x_range: xRange, normalize, bins, smooth,
+        colors: colorsFor(colors, series.length), line_width: lineWidth }
+    : null;
   const reqKey = JSON.stringify(req);
 
   useEffect(() => {
@@ -105,7 +114,7 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
     if (!byGroup.has(g)) byGroup.set(g, []);
     byGroup.get(g)!.push(s);
   }
-  const colorOf = (i: number) => PALETTE[i % PALETTE.length];
+  const colorOf = (i: number) => screenColor(colorAt(colors, i));
 
   return (
     <div className="overlay-panel">
@@ -114,7 +123,7 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
           <option value="">All events</option>
           {gates.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
         </select>
-        {samples[0] && <ChannelPicker sampleId={samples[0].id} label="Channel" value={channel} onChange={setChannel} />}
+        {samples[0] && <ChannelPicker sampleId="*" label="Channel" value={channel} onChange={setChannel} />}
         <select value={transform} onChange={(e) => setTransform(e.target.value)} title="Transform">
           {transforms.map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
@@ -138,6 +147,21 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
         <label className="export-check"><input type="checkbox" checked={offset} onChange={(e) => setOffset(e.target.checked)} /> offset</label>
         <label className="export-check"><input type="checkbox" checked={fill} onChange={(e) => setFill(e.target.checked)} /> fill</label>
       </div>
+
+      <div className="stats-controls">
+        <span className="muted">Bins</span>
+        <select value={bins} onChange={(e) => setBins(Number(e.target.value))}>
+          {[64, 128, 256, 512].map((b) => <option key={b} value={b}>{b}</option>)}
+        </select>
+        <span className="muted" title="Gaussian smoothing (sigma in bins). 0 = raw histogram">Smoothing</span>
+        <input type="range" min={0} max={6} step={0.5} value={smooth} onChange={(e) => setSmooth(Number(e.target.value))} />
+        <span className="muted">{smooth === 0 ? "off" : smooth}</span>
+        <span className="muted">Line (pt, figure)</span>
+        <select value={lineWidth} onChange={(e) => setLineWidth(Number(e.target.value))}>
+          {[0.5, 0.75, 1, 1.5].map((w) => <option key={w} value={w}>{w}</option>)}
+        </select>
+      </div>
+      <PaletteEditor colors={colors} onChange={setColors} labels={series.map((s) => s.label)} />
 
       <div className="stats-controls">
         <div className="param-buttons">
@@ -188,7 +212,7 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
 
       {res && series.length > 0 && (
         <div className={busy ? "stats-result stale" : "stats-result"}>
-          <OverlayCanvas res={res} transform={transform} offset={offset} fill={fill} />
+          <OverlayCanvas res={res} transform={transform} offset={offset} fill={fill} colorOf={colorOf} />
           <div className="stats-right">
             <table className="mgr-table">
               <thead><tr><th></th><th>Series</th><th>Events</th><th>Median</th><th>Geo-mean</th></tr></thead>
@@ -218,7 +242,9 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
   );
 }
 
-function OverlayCanvas({ res, transform, offset, fill }: { res: OverlayResult; transform: string; offset: boolean; fill: boolean }) {
+function OverlayCanvas({ res, transform, offset, fill, colorOf }: {
+  res: OverlayResult; transform: string; offset: boolean; fill: boolean; colorOf: (i: number) => string;
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const cv = ref.current;
@@ -248,7 +274,7 @@ function OverlayCanvas({ res, transform, offset, fill }: { res: OverlayResult; t
     for (let k = n - 1; k >= 0; k--) {
       const s = res.series[k];
       const base = offset ? (n - 1 - k) * step : 0;
-      const c = PALETTE[k % PALETTE.length];
+      const c = colorOf(k);
       ctx.beginPath();
       s.y.forEach((v, i) => (i ? ctx.lineTo(xOf(i), yOf(v + base)) : ctx.moveTo(xOf(i), yOf(v + base))));
       if (fill) {
@@ -265,6 +291,7 @@ function OverlayCanvas({ res, transform, offset, fill }: { res: OverlayResult; t
       }
       ctx.strokeStyle = c;
       ctx.lineWidth = 1.5;
+      ctx.lineJoin = "round";
       ctx.stroke();
     }
 
@@ -281,6 +308,6 @@ function OverlayCanvas({ res, transform, offset, fill }: { res: OverlayResult; t
     ctx.rotate(-Math.PI / 2);
     ctx.fillText(res.y_label, 0, 0);
     ctx.restore();
-  }, [res, transform, offset, fill]);
+  }, [res, transform, offset, fill, colorOf]);
   return <canvas ref={ref} className="plot-canvas" />;
 }

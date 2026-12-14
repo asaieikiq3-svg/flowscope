@@ -21,7 +21,7 @@ import {
   isAncestorOrSelf,
   resolveChain,
   toBackendGate,
-  toShape,
+  effectiveShape,
 } from "./gates";
 
 export interface PlotSpec {
@@ -84,7 +84,13 @@ export function PlotCard({
   headerDragProps,
   rev = 0,
   plotNo,
+  perSample = false,
+  onResetSample,
+  onApplyToAll,
 }: {
+  perSample?: boolean;                       // gate edits adjust only this sample
+  onResetSample?: (gateId: string) => void;  // this sample back to the common gate
+  onApplyToAll?: (gateId: string) => void;   // this sample's range becomes the common gate
   spec: PlotSpec;
   plotNo?: number;   // position in the grid, shown as "#N" (used by the gate list)
   rev?: number;   // bumped when labels change (marker rename) to refetch
@@ -179,6 +185,11 @@ export function PlotCard({
   // owns a gate drawn on the current axes it is shown (and editable); if the
   // axes differ, or the gate was deleted, the plot shows no gate. So the plot
   // can never silently disagree with what statistics / child plots use.
+  //
+  // Per-sample gates: the shape shown is the one for the plot's CURRENT
+  // sample (its adjustment, else the common shape), reloaded on sample switch.
+  const ownG = gates.find((gg) => gg.id === spec.ownGateId);
+  const hasOverride = !!ownG?.overrides?.[sampleId];
   useEffect(() => {
     const g = gates.find((gg) => gg.id === spec.ownGateId);
     const matches =
@@ -187,24 +198,43 @@ export function PlotCard({
       g.transform === transform &&
       (kind === "histogram" ? g.kind === "range" : g.kind !== "range" && g.y === y);
     if (g && matches) {
-      setShape(toShape(g));
+      const s = effectiveShape(g, sampleId);
+      shapeRef.current = s;
+      setShape(s);
       setCompleted(true);
     } else {
       resetGate();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [x, y, transform, kind, spec.ownGateId]);
+  }, [x, y, transform, kind, spec.ownGateId, sampleId, hasOverride, ownG?.rev]);
 
   function resetGate() {
+    shapeRef.current = null;
     setShape(null);
     setCompleted(false);
     setStats(null);
   }
 
-  // When a gate is completed, register it and (re)compute stats.
+  // The gate is written to the registry ONLY on user edits (drawing, moving,
+  // resizing) — never when the shape is reloaded for another sample, so a
+  // sample switch can not copy one sample's range onto another.
+  const shapeRef = useRef<GateShape | null>(null);
+  const completedRef = useRef(false);
+  completedRef.current = completed;
+  function userShape(s: GateShape) {
+    shapeRef.current = s;
+    setShape(s);
+    if (completedRef.current) onUpsertGate(s);
+  }
+  function userFinish() {
+    setCompleted(true);
+    completedRef.current = true;
+    if (shapeRef.current) onUpsertGate(shapeRef.current);
+  }
+
+  // Recompute this gate's stats for the current sample.
   useEffect(() => {
     if (!completed || !shape) return;
-    onUpsertGate(shape);
     const handle = setTimeout(() => {
       api
         .gateStats({
@@ -224,7 +254,7 @@ export function PlotCard({
   // Shown next to the gate on the plot, FlowJo-style ("Gate 1  42.3%").
   const gateLabel =
     completed && ownGate
-      ? `${ownGate.name}${stats ? `  ${stats.percent.toFixed(1)}%` : ""}`
+      ? `${ownGate.name}${hasOverride ? "*" : ""}${stats ? `  ${stats.percent.toFixed(1)}%` : ""}`
       : undefined;
 
   // Gates are shared by all samples, so any gate can be a parent.
@@ -349,8 +379,8 @@ export function PlotCard({
                   transform={transform}
                   xChannel={x ?? ""}
                   label={gateLabel}
-                  onShapeChange={setShape}
-                  onFinish={() => setCompleted(true)}
+                  onShapeChange={userShape}
+                  onFinish={userFinish}
                 />
               ) : editing || shape ? (
                 <GatePlot
@@ -363,8 +393,8 @@ export function PlotCard({
                   xChannel={x ?? ""}
                   yChannel={y ?? ""}
                   label={gateLabel}
-                  onShapeChange={setShape}
-                  onFinish={() => setCompleted(true)}
+                  onShapeChange={userShape}
+                  onFinish={userFinish}
                 />
               ) : (
                 <PlotCanvas data={data} width={320} height={300} transform={transform} />
@@ -435,7 +465,7 @@ export function PlotCard({
             spec={spec}
             view={view}
             parentGates={parentChain}
-            ownGate={ownGate}
+            ownGate={ownGate && shape ? { ...ownGate, ...shape } : ownGate}
           />
         )}
 
@@ -461,6 +491,21 @@ export function PlotCard({
                 {showMfi ? "▾" : "▸"} MFI
               </button>
             </div>
+            {ownGate && (hasOverride || perSample) && (
+              <div className="gate-stat-line per-sample-line">
+                {hasOverride ? (
+                  <>
+                    <span className="adjusted-badge" title="This sample uses its own range for this gate">* adjusted for this sample</span>
+                    <button className="link-btn" onClick={() => onResetSample?.(ownGate.id)} title="Use the common range again">↺ use common</button>
+                    <button className="link-btn" onClick={() => {
+                      if (window.confirm(`Use this sample's ${ownGate.name} range for ALL samples (clears every per-sample adjustment of this gate)?`)) onApplyToAll?.(ownGate.id);
+                    }} title="Make this range the common range">⇪ apply to all samples</button>
+                  </>
+                ) : (
+                  <span className="muted">Common range · edits now adjust only this sample</span>
+                )}
+              </div>
+            )}
             {showMfi && <table className="gate-stat-table">
               <thead>
                 <tr><th>Channel</th><th>Median</th><th>Geo-mean</th></tr>

@@ -35,18 +35,44 @@ export interface Gate extends GateShape {
   name: string;             // "Gate 1", ... (renameable)
   sampleId: string;
   parentId: string | null;  // this gate's own parent (for the tree)
+  // Per-sample mode: sample id -> adjusted shape. Samples without an entry use
+  // the common shape above. The gate number/name stays the same.
+  overrides?: Record<string, GateShape>;
+  rev?: number;             // bumped by reset/apply operations so plots reload
 }
+
+// The shape this gate has for one sample (override, else the common shape).
+export function effectiveShape(g: Gate, sampleId: string): GateShape {
+  const ov = g.overrides?.[sampleId];
+  return ov ? { ...toShape(g), ...ov, x: g.x, y: g.y, transform: g.transform } : toShape(g);
+}
+
+export const nOverrides = (g: Gate) => Object.keys(g.overrides ?? {}).length;
+
+const SHAPE_KEYS = [
+  "vertices", "x_min", "x_max", "y_min", "y_max",
+  "cx", "cy", "rx", "ry", "angle", "x_split", "y_split", "quadrant",
+] as const;
 
 // The backend accepts the same shape fields; strip the registry-only fields.
 export function toBackendGate(g: GateShape): Record<string, unknown> {
   const { kind, x, y, transform } = g;
   const out: Record<string, unknown> = { kind, x, transform };
   if (y) out.y = y;
-  for (const k of [
-    "vertices", "x_min", "x_max", "y_min", "y_max",
-    "cx", "cy", "rx", "ry", "angle", "x_split", "y_split", "quadrant",
-  ] as const) {
+  for (const k of SHAPE_KEYS) {
     if (g[k] !== undefined) out[k] = g[k];
+  }
+  // Per-sample adjustments travel with the gate; the backend picks the one
+  // for each sample, so plots, stats and overlays all use it.
+  const ov = (g as Gate).overrides;
+  if (ov && Object.keys(ov).length) {
+    out.overrides = Object.fromEntries(
+      Object.entries(ov).map(([sid, s]) => {
+        const o: Record<string, unknown> = { kind: s.kind };
+        for (const k of SHAPE_KEYS) if (s[k] !== undefined) o[k] = s[k];
+        return [sid, o];
+      })
+    );
   }
   return out;
 }
@@ -89,8 +115,8 @@ export function isAncestorOrSelf(
 // Only the shape fields of a gate (drops id/name/sampleId/parentId), so a
 // stale copy held by a plot can never overwrite e.g. a renamed gate's name.
 export function toShape(g: GateShape | Gate): GateShape {
-  const { id: _i, name: _n, sampleId: _s, parentId: _p, ...shape } = g as Gate;
-  void _i; void _n; void _s; void _p;
+  const { id: _i, name: _n, sampleId: _s, parentId: _p, overrides: _o, rev: _r, ...shape } = g as Gate;
+  void _i; void _n; void _s; void _p; void _o; void _r;
   return shape;
 }
 
