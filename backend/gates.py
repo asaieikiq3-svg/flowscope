@@ -52,10 +52,12 @@ def gate_mask(sample: Sample, g: dict) -> np.ndarray:
     y = _tx(sample, g["y"], transform)
 
     if kind == "rectangle":
+        # Normalise: a drag in any direction must select the same box.
+        x0, x1 = sorted((float(g["x_min"]), float(g["x_max"])))
+        y0, y1 = sorted((float(g["y_min"]), float(g["y_max"])))
         gate = RectangleGate(
             x_channel=g["x"], y_channel=g["y"], name="rect",
-            x_min=float(g["x_min"]), x_max=float(g["x_max"]),
-            y_min=float(g["y_min"]), y_max=float(g["y_max"]),
+            x_min=x0, x_max=x1, y_min=y0, y_max=y1,
         )
         return gate.contains(x, y)
 

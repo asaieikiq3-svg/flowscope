@@ -1,3 +1,4 @@
+import type React from "react";
 import { useEffect, useState } from "react";
 import {
   api,
@@ -44,7 +45,7 @@ export function PlotCard({
   onUpsertGate,
   onRenameGate,
   onCreateChild,
-  onArmDrag,
+  headerDragProps,
 }: {
   spec: PlotSpec;
   samples: SampleMeta[];
@@ -55,7 +56,8 @@ export function PlotCard({
   onUpsertGate: (shape: GateShape) => string;
   onRenameGate: (id: string, name: string) => void;
   onCreateChild: () => void;
-  onArmDrag: () => void;
+  // Props spread onto the card header so the whole header is the drag handle.
+  headerDragProps: React.HTMLAttributes<HTMLDivElement> & { draggable: boolean };
 }) {
   const [data, setData] = useState<PlotData | null>(null);
   const [err, setErr] = useState("");
@@ -91,10 +93,13 @@ export function PlotCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sampleId, kind, x, y, transform, chainKey]);
 
+  // Reset this plot's own gate only when its own axes/sample change. Editing a
+  // PARENT gate (chainKey) must not wipe the child's gate; its stats are
+  // recomputed by the stats effect below instead.
   useEffect(() => {
     resetGate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sampleId, x, y, transform, chainKey, kind]);
+  }, [sampleId, x, y, transform, kind]);
 
   function resetGate() {
     setShape(null);
@@ -132,8 +137,8 @@ export function PlotCard({
 
   return (
     <div className="plot-card">
-      <div className="plot-card-header">
-        <span className="drag-handle" title="Drag to reorder" onMouseDown={onArmDrag}>⠿</span>
+      <div className="plot-card-header" title="Drag the header to reorder" {...headerDragProps}>
+        <span className="drag-handle">⠿</span>
         <span className="plot-card-title">
           {kind === "density" ? "Density" : "Histogram"}
           {sample ? ` · ${sample.name}` : ""}
@@ -254,6 +259,7 @@ export function PlotCard({
                 tool={tool}
                 shape={shape}
                 editing={editing}
+                completed={completed}
                 transform={transform}
                 xChannel={x ?? ""}
                 yChannel={y ?? ""}

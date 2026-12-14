@@ -14,7 +14,7 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
   const [seq, setSeq] = useState(0);        // plot id counter
   const [gateSeq, setGateSeq] = useState(0); // gate number counter
   const [dragId, setDragId] = useState<number | null>(null);
-  const [armedPid, setArmedPid] = useState<number | null>(null);
+  const [overPid, setOverPid] = useState<number | null>(null); // drop target highlight
 
   useEffect(() => {
     api.transforms().then((r) => setTransforms(r.transforms)).catch(() => {});
@@ -141,15 +141,24 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
           {specs.map((spec) => (
             <div
               key={spec.pid}
-              className={`plot-cell${dragId === spec.pid ? " dragging" : ""}`}
-              draggable={armedPid === spec.pid}
-              onDragStart={() => setDragId(spec.pid)}
-              onDragEnd={() => {
-                setDragId(null);
-                setArmedPid(null);
+              className={
+                "plot-cell" +
+                (dragId === spec.pid ? " dragging" : "") +
+                (overPid === spec.pid && dragId !== null && dragId !== spec.pid ? " drop-target" : "")
+              }
+              // The whole card is a drop target; dragging starts from the header.
+              onDragOver={(e) => {
+                if (dragId === null) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                if (overPid !== spec.pid) setOverPid(spec.pid);
               }}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => onDrop(spec.pid)}
+              onDragLeave={() => setOverPid((p) => (p === spec.pid ? null : p))}
+              onDrop={(e) => {
+                e.preventDefault();
+                onDrop(spec.pid);
+                setOverPid(null);
+              }}
             >
               <ErrorBoundary>
                 <PlotCard
@@ -162,7 +171,19 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
                   onUpsertGate={(shape) => upsertGate(spec, shape)}
                   onRenameGate={renameGate}
                   onCreateChild={() => createChild(spec)}
-                  onArmDrag={() => setArmedPid(spec.pid)}
+                  headerDragProps={{
+                    draggable: true,
+                    onDragStart: (e) => {
+                      // Firefox needs data set for a drag to start.
+                      e.dataTransfer.setData("text/plain", String(spec.pid));
+                      e.dataTransfer.effectAllowed = "move";
+                      setDragId(spec.pid);
+                    },
+                    onDragEnd: () => {
+                      setDragId(null);
+                      setOverPid(null);
+                    },
+                  }}
                 />
               </ErrorBoundary>
             </div>

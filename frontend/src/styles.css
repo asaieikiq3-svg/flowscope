@@ -130,6 +130,12 @@ button.seg.active {
 /* While a card is being dragged, outline it instead of fading it. A stuck
    opacity was making plots look half-transparent, so we avoid opacity here. */
 .plot-cell.dragging .plot-card { outline: 2px dashed var(--accent); }
+/* Card under the cursor while dragging: where the dragged plot will land. */
+.plot-cell.drop-target .plot-card { outline: 2px solid #ffd166; }
+/* The whole header is the drag handle. */
+.plot-card-header[draggable="true"] { cursor: grab; }
+.plot-card-header[draggable="true"]:active { cursor: grabbing; }
+.plot-card-header button, .plot-card-header select { cursor: pointer; }
 
 .plot-card {
   border: 1px solid var(--border);
