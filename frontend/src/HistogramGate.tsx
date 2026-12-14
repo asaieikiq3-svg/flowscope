@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { HistogramData } from "./api";
 import type { GateShape } from "./gates";
+import { drawTicks } from "./axes";
 
 // 1-D histogram with a range gate in display coordinates ({kind:"range"}).
 //
@@ -78,6 +79,7 @@ export function HistogramGate({
     ctx.strokeStyle = "#444a57";
     ctx.lineWidth = 1;
     ctx.strokeRect(PAD.left, PAD.top, plotW, plotH);
+    drawTicks(ctx, { width, height, transform, x: [data.x_min, data.x_max] });
     ctx.fillStyle = "#c7ccd6";
     ctx.font = "12px Arial";
     ctx.textAlign = "center";
@@ -87,7 +89,7 @@ export function HistogramGate({
     ctx.rotate(-Math.PI / 2);
     ctx.fillText("Count", 0, 0);
     ctx.restore();
-  }, [data, width, height, plotW, plotH]);
+  }, [data, width, height, plotW, plotH, transform]);
 
   function localX(e: React.MouseEvent) {
     return e.clientX - svgRef.current!.getBoundingClientRect().left;

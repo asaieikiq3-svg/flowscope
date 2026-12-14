@@ -30,9 +30,10 @@ export function PlotPanel({ samples }: { samples: SampleMeta[] }) {
         pid,
         sampleId: samples[0].id,
         kind,
-        x: null,
+        x: null,   // filled with defaults by PlotCard (FSC/SSC or first fluor)
         y: null,
-        transform: "logicle",
+        // Attune-like defaults: scatter plots linear, fluorescence log.
+        transform: kind === "density" ? "linear" : "log10",
         parentGateId: null,
       },
     ]);

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { PlotData } from "./api";
+import { drawTicks } from "./axes";
 
 // A simple viridis-ish colormap (dark -> green -> yellow) for density.
 function viridis(t: number): [number, number, number] {
@@ -28,10 +29,11 @@ function viridis(t: number): [number, number, number] {
 
 const PAD = { left: 48, right: 12, top: 12, bottom: 40 };
 
-export function PlotCanvas({ data, width = 360, height = 320 }: {
+export function PlotCanvas({ data, width = 360, height = 320, transform = "" }: {
   data: PlotData;
   width?: number;
   height?: number;
+  transform?: string;   // used for axis ticks
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
 
@@ -61,10 +63,15 @@ export function PlotCanvas({ data, width = 360, height = 320 }: {
       drawHistogram(ctx, data, plotW, plotH);
     }
 
-    // Axes frame + labels.
+    // Axes frame + ticks + labels.
     ctx.strokeStyle = "#444a57";
     ctx.lineWidth = 1;
     ctx.strokeRect(PAD.left, PAD.top, plotW, plotH);
+    drawTicks(ctx, {
+      width, height, transform,
+      x: [data.x_min, data.x_max],
+      y: data.kind === "density" ? [data.y_min, data.y_max] : undefined,
+    });
     ctx.fillStyle = "#c7ccd6";
     ctx.font = "12px Arial";
     ctx.textAlign = "center";
@@ -83,7 +90,7 @@ export function PlotCanvas({ data, width = 360, height = 320 }: {
       ctx.fillText("Count", 0, 0);
       ctx.restore();
     }
-  }, [data, width, height]);
+  }, [data, width, height, transform]);
 
   return <canvas ref={ref} className="plot-canvas" />;
 
