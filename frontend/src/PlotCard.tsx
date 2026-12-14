@@ -1,5 +1,5 @@
-import type React from "react";
-import { useEffect, useState } from "react";
+import type { HTMLAttributes } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   api,
   type DensityData,
@@ -12,6 +12,7 @@ import { ChannelPicker } from "./ChannelPicker";
 import { PlotCanvas } from "./PlotCanvas";
 import { GatePlot } from "./GatePlot";
 import { HistogramGate } from "./HistogramGate";
+import { type View, ZoomPanLayer } from "./ZoomPanLayer";
 import {
   type Gate,
   type GateKind,
@@ -31,6 +32,7 @@ export interface PlotSpec {
   parentGateId: string | null;
   ownGateId?: string | null;
   gateTool?: GateKind;        // selected gate shape to draw
+  view?: View | null;         // zoom/pan display range; null/undefined = auto
 }
 
 const DENSITY_TOOLS: GateKind[] = ["polygon", "rectangle", "ellipse", "quadrant"];
@@ -57,7 +59,7 @@ export function PlotCard({
   onRenameGate: (id: string, name: string) => void;
   onCreateChild: () => void;
   // Props spread onto the card header so the whole header is the drag handle.
-  headerDragProps: React.HTMLAttributes<HTMLDivElement> & { draggable: boolean };
+  headerDragProps: HTMLAttributes<HTMLDivElement> & { draggable: boolean };
 }) {
   const [data, setData] = useState<PlotData | null>(null);
   const [err, setErr] = useState("");
@@ -74,24 +76,40 @@ export function PlotCard({
 
   const parentChain = resolveChain(gates, parentGateId);
   const chainKey = JSON.stringify(parentChain);
+  const view = spec.view ?? null;
+  const viewKey = JSON.stringify(view);
+
+  // Axis-label click opens a small channel picker for that axis.
+  const [axisMenu, setAxisMenu] = useState<"x" | "y" | null>(null);
+
+  // Changing what is plotted resets the zoom.
+  function setChannel(axis: "x" | "y", raw: string) {
+    onChange(axis === "x" ? { x: raw, view: null } : { y: raw, view: null });
+  }
 
   useEffect(() => {
     if (!sampleId || !x) return;
     if (kind === "density" && !y) return;
     let alive = true;
-    setBusy(true);
-    setErr("");
-    api
-      .plot({
-        sample_id: sampleId, kind, x, y: y ?? undefined, transform, bins: 256,
-        parent_gates: parentChain,
-      })
-      .then((d) => alive && setData(d))
-      .catch((e) => alive && setErr((e as Error).message))
-      .finally(() => alive && setBusy(false));
-    return () => { alive = false; };
+    // Debounce: a burst of wheel ticks sends one request. The previous plot
+    // stays on screen until the new one arrives (no flicker while zooming).
+    const handle = setTimeout(() => {
+      setBusy(true);
+      setErr("");
+      api
+        .plot({
+          sample_id: sampleId, kind, x, y: y ?? undefined, transform, bins: 256,
+          parent_gates: parentChain,
+          x_range: view?.x,
+          y_range: kind === "density" ? view?.y : undefined,
+        })
+        .then((d) => alive && setData(d))
+        .catch((e) => alive && setErr((e as Error).message))
+        .finally(() => alive && setBusy(false));
+    }, 80);
+    return () => { alive = false; clearTimeout(handle); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sampleId, kind, x, y, transform, chainKey]);
+  }, [sampleId, kind, x, y, transform, chainKey, viewKey]);
 
   // Reset this plot's own gate only when its own axes/sample change. Editing a
   // PARENT gate (chainKey) must not wipe the child's gate; its stats are
@@ -148,6 +166,15 @@ export function PlotCard({
             </span>
           )}
         </span>
+        {view && (
+          <button
+            className="icon-btn"
+            title="Reset zoom (or double-click the plot)"
+            onClick={() => onChange({ view: null })}
+          >
+            ⤢
+          </button>
+        )}
         <button
           className={editing ? "icon-btn active" : "icon-btn"}
           title={editing ? "Finish editing gate" : "Draw gate"}
@@ -161,6 +188,7 @@ export function PlotCard({
 
       {open && (
         <div className="plot-card-controls">
+          {/* Switching sample keeps the zoom, so samples can be compared at the same range. */}
           <select value={sampleId} onChange={(e) => onChange({ sampleId: e.target.value })}>
             {samples.map((s) => (
               <option key={s.id} value={s.id}>
@@ -183,13 +211,13 @@ export function PlotCard({
           </div>
 
           <div className="row-wrap">
-            <ChannelPicker sampleId={sampleId} label="X" value={x} onChange={(raw) => onChange({ x: raw })} />
+            <ChannelPicker sampleId={sampleId} label="X" value={x} onChange={(raw) => setChannel("x", raw)} />
             {kind === "density" && (
-              <ChannelPicker sampleId={sampleId} label="Y" value={y} onChange={(raw) => onChange({ y: raw })} />
+              <ChannelPicker sampleId={sampleId} label="Y" value={y} onChange={(raw) => setChannel("y", raw)} />
             )}
             <div className="control">
               <label className="muted">Transform</label>
-              <select value={transform} onChange={(e) => onChange({ transform: e.target.value })}>
+              <select value={transform} onChange={(e) => onChange({ transform: e.target.value, view: null })}>
                 {transforms.map((t) => (
                   <option key={t} value={t}>{t}</option>
                 ))}
@@ -219,60 +247,78 @@ export function PlotCard({
 
       <div className="plot-area">
         {err && <div className="banner error">Error: {err}</div>}
-        {busy && <p className="muted">Rendering…</p>}
+        {!data && busy && <p className="muted">Rendering…</p>}
 
-        {data && !busy && data.kind === "histogram" && (
-          <>
-            {editing && (
-              <div className="gate-hint muted">
-                Drag across the histogram to set a range. Drag the edges to adjust.
-                {" "}<button className="link-btn" onClick={resetGate}>reset</button>
-              </div>
-            )}
-            <HistogramGate
-              data={data as HistogramData}
+        {data && editing && (
+          <div className="gate-hint muted">
+            {data.kind === "histogram"
+              ? "Drag to set a range; drag an edge to move one side, or inside the band to move it."
+              : tool === "polygon"
+              ? "Click to add points; click the first point (or double-click) to close."
+              : tool === "quadrant"
+              ? "Click to place the crosshair."
+              : "Drag to draw; drag the handle to resize, the body to move."}
+            {" "}<button className="link-btn" onClick={resetGate}>reset</button>
+          </div>
+        )}
+
+        {data && (
+          <div className="plot-stage">
+            <ZoomPanLayer
+              extent={data}
+              zoomY={data.kind === "density"}
               editing={editing}
-              shape={shape}
-              transform={transform}
-              xChannel={x ?? ""}
-              onShapeChange={setShape}
-              onFinish={() => setCompleted(true)}
-            />
-          </>
-        )}
+              onViewChange={(v) => onChange({ view: v })}
+              onAxisClick={(axis) => setAxisMenu(axisMenu === axis ? null : axis)}
+            >
+              {data.kind === "histogram" ? (
+                <HistogramGate
+                  data={data as HistogramData}
+                  editing={editing}
+                  shape={shape}
+                  transform={transform}
+                  xChannel={x ?? ""}
+                  onShapeChange={setShape}
+                  onFinish={() => setCompleted(true)}
+                />
+              ) : editing || shape ? (
+                <GatePlot
+                  data={data as DensityData}
+                  tool={tool}
+                  shape={shape}
+                  editing={editing}
+                  completed={completed}
+                  transform={transform}
+                  xChannel={x ?? ""}
+                  yChannel={y ?? ""}
+                  onShapeChange={setShape}
+                  onFinish={() => setCompleted(true)}
+                />
+              ) : (
+                <PlotCanvas data={data} width={320} height={300} />
+              )}
+            </ZoomPanLayer>
 
-        {data && !busy && data.kind === "density" && (
-          <>
-            {editing && (
-              <div className="gate-hint muted">
-                {tool === "polygon"
-                  ? "Click to add points; click the first point (or double-click) to close."
-                  : tool === "quadrant"
-                  ? "Click to place the crosshair."
-                  : "Drag to draw; drag the handle to resize."}
-                {" "}<button className="link-btn" onClick={resetGate}>reset</button>
-              </div>
-            )}
-            {editing || shape ? (
-              <GatePlot
-                data={data as DensityData}
-                tool={tool}
-                shape={shape}
-                editing={editing}
-                completed={completed}
-                transform={transform}
-                xChannel={x ?? ""}
-                yChannel={y ?? ""}
-                onShapeChange={setShape}
-                onFinish={() => setCompleted(true)}
+            {busy && <span className="plot-busy">updating…</span>}
+
+            {axisMenu && (
+              <AxisMenu
+                axis={axisMenu}
+                sampleId={sampleId}
+                value={axisMenu === "x" ? x : y}
+                onPick={(raw) => setChannel(axisMenu, raw)}
+                onClose={() => setAxisMenu(null)}
               />
-            ) : (
-              <PlotCanvas data={data} width={320} height={300} />
             )}
-          </>
+          </div>
         )}
 
-        {data && <p className="muted">{data.n.toLocaleString()} events</p>}
+        {data && (
+          <p className="muted">
+            {data.n.toLocaleString()} events
+            {view ? " · zoomed (scroll to zoom, drag to pan, double-click to reset)" : " · scroll to zoom, drag to pan"}
+          </p>
+        )}
 
         {data && x && (kind === "histogram" || y) && (
           <ExportControls
@@ -360,6 +406,9 @@ function ExportControls({
         fmt,
         show_axis_labels: axisLabels,
         show_count: count,
+        // Export what is on screen, including the current zoom.
+        x_range: spec.view?.x,
+        y_range: spec.kind === "density" ? spec.view?.y : undefined,
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -409,6 +458,54 @@ function ExportControls({
           {err && <div className="banner error">Error: {err}</div>}
         </div>
       )}
+    </div>
+  );
+}
+
+
+// Small popover opened by clicking an axis label: pick the channel for that
+// axis (detector dropdown + A/H/W buttons). Closes on outside click or Esc.
+function AxisMenu({
+  axis,
+  sampleId,
+  value,
+  onPick,
+  onClose,
+}: {
+  axis: "x" | "y";
+  sampleId: string;
+  value: string | null;
+  onPick: (raw: string) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<() => void>(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    function onDown(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) closeRef.current();
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") closeRef.current();
+    }
+    // Defer so the click that opened the menu does not immediately close it.
+    const t = window.setTimeout(() => document.addEventListener("mousedown", onDown), 0);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(t);
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
+  return (
+    <div ref={ref} className={`axis-menu axis-menu-${axis}`}>
+      <div className="axis-menu-head">
+        <span>{axis === "x" ? "X axis" : "Y axis"}</span>
+        <button className="icon-btn" title="Close" onClick={onClose}>✕</button>
+      </div>
+      <ChannelPicker sampleId={sampleId} label="Channel" value={value} onChange={onPick} />
     </div>
   );
 }
