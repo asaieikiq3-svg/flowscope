@@ -8,6 +8,9 @@ M1 endpoints:
     GET  /api/samples                 -> all loaded samples (meta + grouping)
     GET  /api/samples/{sid}/channels  -> channels for one sample (2-step picker)
     POST /api/samples/{sid}/group     -> set a sample's group/subgroup
+    POST /api/samples/bulk_group      -> set group/subgroup on many samples
+    GET  /api/markers                 -> detectors with fluor + marker names
+    POST /api/markers                 -> rename a detector's marker
 
 The frontend (React) is served separately by Vite in dev; CORS is open to
 localhost dev ports.
@@ -15,6 +18,7 @@ localhost dev ports.
 
 from __future__ import annotations
 
+import math
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
@@ -233,9 +237,68 @@ def set_group(sid: str, upd: GroupUpdate) -> SampleMeta:
     )
 
 
+class BulkGroupUpdate(BaseModel):
+    ids: list[str]
+    group: Optional[str] = None      # None = leave unchanged
+    subgroup: Optional[str] = None   # None = leave unchanged; "" = clear
+
+
+@app.post("/api/samples/bulk_group", response_model=list[SampleMeta])
+def bulk_group(upd: BulkGroupUpdate) -> list[SampleMeta]:
+    """Set group and/or subgroup on many samples at once (bulk assignment)."""
+    out: list[SampleMeta] = []
+    for sid in upd.ids:
+        out.append(set_group(sid, GroupUpdate(group=upd.group, subgroup=upd.subgroup)))
+    return out
+
+
+class MarkerInfo(BaseModel):
+    detector: str
+    fluor: str
+    marker: str
+    label: str
+
+
+class MarkerUpdate(BaseModel):
+    detector: str
+    marker: str
+
+
+def _marker_info(det: str) -> MarkerInfo:
+    return MarkerInfo(
+        detector=det,
+        fluor=STORE.fluor_names.get(det, ""),
+        marker=STORE.marker_names.get(det, ""),
+        label=STORE.detector_label(det),
+    )
+
+
+@app.get("/api/markers", response_model=list[MarkerInfo])
+def list_markers() -> list[MarkerInfo]:
+    """Every detector seen in the loaded samples, with its marker name."""
+    dets: dict[str, None] = {}
+    for s in STORE.samples.values():
+        for det in group_by_detector(s.channel_names):
+            dets.setdefault(det, None)
+    return [_marker_info(d) for d in dets]
+
+
+@app.post("/api/markers", response_model=MarkerInfo)
+def set_marker(upd: MarkerUpdate) -> MarkerInfo:
+    """Rename the marker (molecule) shown for a detector, e.g. BL1 -> CD4."""
+    # Keep an explicit "" so a cleared name is not re-filled on the next load.
+    STORE.marker_names[upd.detector] = upd.marker.strip()
+    return _marker_info(upd.detector)
+
+
 @app.get("/api/transforms", response_model=TransformInfo)
 def transforms() -> TransformInfo:
     return TransformInfo(transforms=list(TRANSFORM_DEFAULTS.keys()))
+
+
+def _finite(v: Optional[float]) -> Optional[float]:
+    """JSON-safe float: NaN/inf (e.g. MFI of an empty population) -> None."""
+    return float(v) if (v is not None and math.isfinite(v)) else None
 
 
 @app.post("/api/plot")
@@ -262,6 +325,13 @@ def plot(req: PlotRequest) -> dict:
         )
         data["x_label"] = STORE.channel_label(req.x)
         data["kind"] = "histogram"
+        # MFI of the whole plotted population (inside the parent gates), on raw
+        # values, so a histogram gated on e.g. Gate 2 always reports its MFI.
+        raw = s.values(req.x)
+        if mask is not None:
+            raw = raw[mask]
+        data["median"] = _finite(median_fluorescence(raw)) if raw.size else None
+        data["geo_mean"] = _finite(geometric_mfi(raw)) if raw.size else None
         return data
 
     # density (default)
@@ -308,10 +378,6 @@ def gate_stats(req: GateStatsRequest) -> GateStatsResponse:
     percent = (100.0 * n_in / n_parent) if n_parent else 0.0
 
     # MFI on the RAW values of the gated events, for each gated channel.
-    def _finite(v: float) -> Optional[float]:
-        import math
-        return v if (v is not None and math.isfinite(v)) else None
-
     channel_stats: list[ChannelStat] = []
     if n_in > 0:
         for ch in channels:

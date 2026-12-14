@@ -59,7 +59,16 @@ export interface HistogramData {
   n: number;
   n_below?: number;   // events left of the visible range (off-scale low)
   n_above?: number;   // events right of the visible range
+  median?: number | null;    // MFI of the plotted population (raw units)
+  geo_mean?: number | null;
   x_label: string;
+}
+
+export interface MarkerInfo {
+  detector: string;
+  fluor: string;
+  marker: string;
+  label: string;
 }
 
 export type PlotData = DensityData | HistogramData;
@@ -127,6 +136,30 @@ export const api = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(update),
+      })
+    );
+  },
+
+  async bulkGroup(update: { ids: string[]; group?: string; subgroup?: string }): Promise<SampleMeta[]> {
+    return jsonOrThrow(
+      await fetch("/api/samples/bulk_group", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(update),
+      })
+    );
+  },
+
+  async markers(): Promise<MarkerInfo[]> {
+    return jsonOrThrow(await fetch("/api/markers"));
+  },
+
+  async setMarker(detector: string, marker: string): Promise<MarkerInfo> {
+    return jsonOrThrow(
+      await fetch("/api/markers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ detector, marker }),
       })
     );
   },
