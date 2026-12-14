@@ -140,6 +140,30 @@ export const api = {
     );
   },
 
+  async loadMany(paths: string[], recursive: boolean): Promise<{ loaded: string[]; count: number; errors: Record<string, string> }> {
+    return jsonOrThrow(
+      await fetch("/api/load_many", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paths, recursive }),
+      })
+    );
+  },
+
+  async fsList(path: string): Promise<FsListing> {
+    return jsonOrThrow(await fetch(`/api/fs/list?path=${encodeURIComponent(path)}`));
+  },
+
+  async renameGroup(req: { field: "group" | "subgroup"; old: string; new: string; origin?: string }): Promise<{ changed: number }> {
+    return jsonOrThrow(
+      await fetch("/api/groups/rename", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req),
+      })
+    );
+  },
+
   async bulkGroup(update: { ids: string[]; group?: string; subgroup?: string }): Promise<SampleMeta[]> {
     return jsonOrThrow(
       await fetch("/api/samples/bulk_group", {
@@ -260,8 +284,26 @@ export interface GroupStatsRequest {
   metric: StatsMetric;
   group_by: GroupBy;
   groups?: string[];
+  filter_groups?: string[];      // only samples in these groups
+  filter_subgroups?: string[];   // only samples in these subgroups ("—" = none)
   parametric: boolean;
   equal_var: boolean;
+  sig?: "off" | "stars" | "p";
+  sig_pairs?: "all" | "vs_first";
+  sig_only?: boolean;
+}
+
+export interface FsEntry {
+  name: string;
+  path: string;
+  n_files: number;
+}
+
+export interface FsListing {
+  path: string;
+  parent: string | null;
+  dirs: FsEntry[];
+  files: FsEntry[];
 }
 
 export interface StatsRow {
@@ -290,4 +332,5 @@ export interface GroupStatsResult {
     posthoc: null | { method: string; pairs: { a: string; b: string; p: number | null }[] };
   };
   metric_label: string;
+  brackets: { a: string; b: string; p: number | null }[];
 }

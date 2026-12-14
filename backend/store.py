@@ -65,6 +65,36 @@ class Store:
                 self.loaded_paths.append(path)
             return loaded
 
+    def load_tree(self, path: str) -> list[str]:
+        """Load a folder AND every subfolder that contains .fcs/.atx files.
+
+        Each folder keeps its own name as origin, so e.g. ``exp/0h``,
+        ``exp/2h`` and ``exp/12h`` load as three origins in one go.
+        """
+        if not os.path.isdir(path):
+            return self.load_path(path)
+        loaded: list[str] = []
+        for root, dirs, files in os.walk(path):
+            dirs.sort()
+            if any(f.lower().endswith((".fcs", ".atx")) for f in files):
+                loaded.extend(self.load_path(root))
+        return loaded
+
+    def rename(self, field_name: str, old: str, new: str, origin: Optional[str] = None) -> int:
+        """Rename a group or subgroup on every sample that has it (optionally
+        only within one origin). Returns the number of samples changed."""
+        n = 0
+        for s in self.samples.values():
+            if origin is not None and (s.origin or "—") != origin:
+                continue
+            if field_name == "group" and (s.group or "") == old:
+                s.group = new
+                n += 1
+            elif field_name == "subgroup" and (s.subgroup or "") == old:
+                s.subgroup = new or None
+                n += 1
+        return n
+
     def _load_one(self, p: str, folder: Optional[str]) -> list[str]:
         ids: list[str] = []
         if p.lower().endswith(".atx"):

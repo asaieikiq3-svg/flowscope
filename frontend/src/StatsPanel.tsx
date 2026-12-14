@@ -65,6 +65,13 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
   const [channel, setChannel] = useState<string | null>(null);
   const [groupBy, setGroupBy] = useState<GroupBy>("group");
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const [groupsOff, setGroupsOff] = useState<Set<string>>(new Set());
+  const [subsOff, setSubsOff] = useState<Set<string>>(new Set());
+  const [order, setOrder] = useState<string[]>([]);
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [sig, setSig] = useState<"off" | "stars" | "p">("stars");
+  const [sigPairs, setSigPairs] = useState<"all" | "vs_first">("all");
+  const [sigOnly, setSigOnly] = useState(false);
   const [parametric, setParametric] = useState(true);
   const [equalVar, setEqualVar] = useState(false);
   const [res, setRes] = useState<GroupStatsResult | null>(null);
@@ -73,7 +80,20 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
   const [showRows, setShowRows] = useState(false);
   const [figFmt, setFigFmt] = useState("pdf");
 
-  const allGroups = [...new Set(samples.map((s) => groupKey(s, groupBy)))];
+  // Sample filters (the dimension that is NOT being compared), e.g. group "2h"
+  // only + compare by subgroup = Control vs drug A vs drug B within 2h; or
+  // subgroup "Control" only + compare by group = 0h vs 2h vs 12h.
+  const allGroupNames = [...new Set(samples.map((s) => s.group ?? "ungrouped"))];
+  const allSubNames = [...new Set(samples.map((s) => s.subgroup ?? "—"))];
+  const filtered = samples.filter(
+    (s) => !groupsOff.has(s.group ?? "ungrouped") && !subsOff.has(s.subgroup ?? "—")
+  );
+  // Compared categories, in the user's drag order, then first-seen order.
+  const seen = [...new Set(filtered.map((s) => groupKey(s, groupBy)))];
+  const allGroups = [
+    ...order.filter((k) => seen.includes(k)),
+    ...seen.filter((k) => !order.includes(k)),
+  ];
   const groups = allGroups.filter((g) => !excluded.has(g));
   const needsChannel = metric === "median" || metric === "geo_mean";
   const gate = gates.find((g) => g.id === gateId);
@@ -85,8 +105,27 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
     metric,
     group_by: groupBy,
     groups,
+    filter_groups: groupsOff.size ? allGroupNames.filter((g) => !groupsOff.has(g)) : undefined,
+    filter_subgroups: subsOff.size ? allSubNames.filter((g) => !subsOff.has(g)) : undefined,
     parametric,
     equal_var: equalVar,
+    sig,
+    sig_pairs: sigPairs,
+    sig_only: sigOnly,
+  };
+
+  function reorder(target: string) {
+    if (!dragKey || dragKey === target) return;
+    const cur = allGroups.filter((k) => k !== dragKey);
+    cur.splice(cur.indexOf(target), 0, dragKey);
+    setOrder(cur);
+    setDragKey(null);
+  }
+
+  const toggleIn = (set: Set<string>, v: string) => {
+    const n = new Set(set);
+    if (n.has(v)) n.delete(v); else n.add(v);
+    return n;
   };
   const reqKey = JSON.stringify(req) + samples.map((s) => `${s.id}:${s.group}:${s.subgroup}`).join("|");
 
@@ -153,26 +192,62 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
       </div>
 
       <div className="stats-controls">
-        <select value={groupBy} onChange={(e) => { setGroupBy(e.target.value as GroupBy); setExcluded(new Set()); }} title="Compare by">
-          <option value="group">by group</option>
-          <option value="subgroup">by subgroup</option>
-          <option value="group+subgroup">by group / subgroup</option>
+        <span className="muted">Compare</span>
+        <select
+          value={groupBy}
+          onChange={(e) => {
+            setGroupBy(e.target.value as GroupBy);
+            setExcluded(new Set()); setGroupsOff(new Set()); setSubsOff(new Set()); setOrder([]);
+          }}
+          title="What to compare"
+        >
+          <option value="group">groups</option>
+          <option value="subgroup">subgroups</option>
+          <option value="group+subgroup">group / subgroup combinations</option>
         </select>
-        <div className="group-chips" title="Click to include / exclude a group">
+        {groupBy !== "group" && (
+          <FilterChips
+            label="within groups"
+            names={allGroupNames}
+            off={groupsOff}
+            onToggle={(v) => setGroupsOff((s) => toggleIn(s, v))}
+          />
+        )}
+        {groupBy !== "subgroup" && (
+          <FilterChips
+            label="within subgroups"
+            names={allSubNames}
+            off={subsOff}
+            onToggle={(v) => setSubsOff((s) => toggleIn(s, v))}
+          />
+        )}
+      </div>
+
+      <div className="stats-controls">
+        <span className="muted" title="Click to include / exclude, drag to reorder (the first one is the reference for 'vs first')">
+          Order
+        </span>
+        <div className="group-chips">
           {allGroups.map((g) => (
             <button
               key={g}
-              className={excluded.has(g) ? "chip off" : "chip"}
-              onClick={() => setExcluded((prev) => {
-                const n = new Set(prev);
-                if (n.has(g)) n.delete(g); else n.add(g);
-                return n;
-              })}
+              draggable
+              className={(excluded.has(g) ? "chip off" : "chip") + (dragKey === g ? " dragging" : "")}
+              title="Click: include/exclude · drag: reorder"
+              onClick={() => setExcluded((prev) => toggleIn(prev, g))}
+              onDragStart={(e) => { e.dataTransfer.setData("text/plain", g); setDragKey(g); }}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => { e.preventDefault(); reorder(g); }}
+              onDragEnd={() => setDragKey(null)}
             >
               {g}
             </button>
           ))}
+          {allGroups.length === 0 && <span className="muted">no samples match the filters</span>}
         </div>
+      </div>
+
+      <div className="stats-controls">
         <div className="param-buttons">
           <button className={parametric ? "seg active" : "seg"} onClick={() => setParametric(true)}>Parametric</button>
           <button className={!parametric ? "seg active" : "seg"} onClick={() => setParametric(false)}>Non-parametric</button>
@@ -183,6 +258,24 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
             equal variance
           </label>
         )}
+        <span className="muted">Significance bars</span>
+        <select value={sig} onChange={(e) => setSig(e.target.value as "off" | "stars" | "p")}>
+          <option value="off">off</option>
+          <option value="stars">stars (*)</option>
+          <option value="p">p values</option>
+        </select>
+        {sig !== "off" && (
+          <>
+            <select value={sigPairs} onChange={(e) => setSigPairs(e.target.value as "all" | "vs_first")}>
+              <option value="all">all pairs</option>
+              <option value="vs_first">vs first ({groups[0] ?? "—"})</option>
+            </select>
+            <label className="export-check">
+              <input type="checkbox" checked={sigOnly} onChange={(e) => setSigOnly(e.target.checked)} />
+              only p &lt; 0.05
+            </label>
+          </>
+        )}
       </div>
 
       {err && <div className="banner error">Error: {err}</div>}
@@ -192,7 +285,7 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
       {res && (
         <div className="stats-result">
           <div className="stats-left">
-            <DotPlot res={res} />
+            <DotPlot res={res} sig={sig} />
           </div>
           <div className="stats-right">
             <div className="stats-test">
@@ -284,16 +377,19 @@ function saveBlob(blob: Blob, name: string) {
 }
 
 // Quick on-screen dot plot: points per sample + mean ± SEM per group.
-function DotPlot({ res }: { res: GroupStatsResult }) {
-  const W = 340, H = 240, L = 60, R = 10, T = 12, B = 44;
+function DotPlot({ res, sig }: { res: GroupStatsResult; sig: "off" | "stars" | "p" }) {
+  const W = 340, H = 260, L = 60, R = 10, T = 12, B = 44;
   const groups = res.summary.map((s) => s.group);
   const pts = res.rows.filter((r) => r.value != null && isFinite(r.value) && groups.includes(r.group));
   if (groups.length === 0 || pts.length === 0) return <p className="muted">No values.</p>;
   const vals = pts.map((r) => r.value as number);
+  const brackets = sig === "off" ? [] : res.brackets ?? [];
   let lo = Math.min(0, ...vals);
-  let hi = Math.max(...vals);
+  const dataHi = Math.max(...vals);
+  let hi = dataHi;
   if (hi === lo) hi = lo + 1;
-  hi += (hi - lo) * 0.08;
+  const bStep = (hi - lo) * 0.1;
+  hi += (hi - lo) * 0.08 + bStep * brackets.length;
   lo = lo < 0 ? lo - (hi - lo) * 0.05 : lo;
   const pw = W - L - R, ph = H - T - B;
   const xOf = (i: number) => L + ((i + 0.5) / groups.length) * pw;
@@ -336,6 +432,23 @@ function DotPlot({ res }: { res: GroupStatsResult }) {
           </g>
         );
       })}
+      {brackets.map((b, level) => {
+        const i1 = groups.indexOf(b.a);
+        const i2 = groups.indexOf(b.b);
+        if (i1 < 0 || i2 < 0) return null;
+        const x1 = xOf(Math.min(i1, i2));
+        const x2 = xOf(Math.max(i1, i2));
+        const y = yOf(dataHi + bStep * (level + 0.6));
+        const tick = Math.max(3, (yOf(0) - yOf(bStep)) * 0.25);
+        const label = sig === "p" ? (b.p == null ? "p = n/a" : b.p < 1e-4 ? "p < 0.0001" : `p = ${b.p.toPrecision(2)}`) : stars(b.p);
+        const isSig = b.p != null && b.p < 0.05;
+        return (
+          <g key={`${b.a}|${b.b}`}>
+            <path d={`M ${x1} ${y + tick} V ${y} H ${x2} V ${y + tick}`} fill="none" stroke="#c7ccd6" strokeWidth={1} />
+            <text x={(x1 + x2) / 2} y={y - 2} textAnchor="middle" className={isSig ? "dp-sig" : "dp-ns"}>{label}</text>
+          </g>
+        );
+      })}
       <text x={12} y={T + ph / 2} transform={`rotate(-90 12 ${T + ph / 2})`} textAnchor="middle" className="dp-label">
         {res.metric_label}
       </text>
@@ -354,3 +467,28 @@ function niceTicks(lo: number, hi: number): number[] {
 }
 
 const fmtTick = (v: number) => (Math.abs(v) >= 1e4 ? v.toExponential(0) : String(+v.toPrecision(3)));
+
+function FilterChips({
+  label,
+  names,
+  off,
+  onToggle,
+}: {
+  label: string;
+  names: string[];
+  off: Set<string>;
+  onToggle: (v: string) => void;
+}) {
+  return (
+    <span className="filter-chips">
+      <span className="muted">{label}</span>
+      <span className="group-chips">
+        {names.map((n) => (
+          <button key={n} className={off.has(n) ? "chip off" : "chip"} title="Click to include / exclude" onClick={() => onToggle(n)}>
+            {n}
+          </button>
+        ))}
+      </span>
+    </span>
+  );
+}
