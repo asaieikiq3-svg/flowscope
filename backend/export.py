@@ -55,6 +55,72 @@ def _draw_gate(ax, gate: dict) -> None:
             ax.add_patch(Polygon(verts, closed=True, fill=False, edgecolor=color, lw=0.75))
 
 
+MPL_CMAPS = {"viridis": "viridis", "jet": "jet", "magma": "magma", "hot": "hot", "greys": "Greys"}
+
+
+def _blur(grid: np.ndarray, sigma: float) -> np.ndarray:
+    r = max(1, int(round(3 * sigma)))
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2)
+    k /= k.sum()
+    g = np.pad(grid, r, mode="edge")
+    g = np.apply_along_axis(lambda v: np.convolve(v, k, mode="valid"), 0, g)
+    return np.apply_along_axis(lambda v: np.convolve(v, k, mode="valid"), 1, g)
+
+
+def _styled_density(x, y, style, cmap, xr, yr, xlabel, ylabel):
+    """Smoothed pseudocolor, dot, contour and zebra density figures."""
+    from matplotlib.colors import LogNorm
+
+    from flowscope.plotting.figures import _new_fig
+
+    fig, ax = _new_fig("single", aspect=0.95)
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    if x.size == 0:
+        return fig
+    rng = [list(xr) if xr else [x.min(), x.max()], list(yr) if yr else [y.min(), y.max()]]
+    for a in rng:
+        if a[1] <= a[0]:
+            a[1] = a[0] + 1e-9
+    if style == "dot":
+        if x.size > 50000:
+            idx = np.random.default_rng(0).choice(x.size, 50000, replace=False)
+            x, y = x[idx], y[idx]
+        ax.scatter(x, y, s=0.5, c="#222222", linewidths=0, alpha=0.5, rasterized=True)
+    else:
+        bins = 128 if style != "smooth" else 256
+        h, xe, ye = np.histogram2d(x, y, bins=bins, range=rng)
+        h = h.T
+        if style == "smooth":
+            hs = _blur(h, 1.2)
+            hs[hs < 0.15] = np.nan
+            m = ax.pcolormesh(xe, ye, hs, cmap=cmap, norm=LogNorm(vmin=0.15, vmax=np.nanmax(hs)), rasterized=True)
+            cb = fig.colorbar(m, ax=ax, fraction=0.046, pad=0.02)
+            cb.set_label("Count", rotation=270, labelpad=8)
+            cb.outline.set_linewidth(0.5)
+        else:
+            field = _blur(np.log1p(h), 1.5)
+            fm = field.max() or 1.0
+            levels = [f * fm for f in (0.12, 0.25, 0.38, 0.5, 0.62, 0.74, 0.86)]
+            xc = 0.5 * (xe[:-1] + xe[1:])
+            yc = 0.5 * (ye[:-1] + ye[1:])
+            if style == "zebra":
+                # Outliers: events in bins outside the lowest contour.
+                xi = np.clip(np.searchsorted(xe, x) - 1, 0, bins - 1)
+                yi = np.clip(np.searchsorted(ye, y) - 1, 0, bins - 1)
+                out = field[yi, xi] < levels[0]
+                ax.scatter(x[out], y[out], s=0.4, c="#555555", linewidths=0, rasterized=True)
+                ax.contour(xc, yc, field, levels=levels, colors="black", linewidths=0.4)
+            else:
+                ax.contour(xc, yc, field, levels=levels, cmap=cmap, linewidths=0.5)
+    ax.set_xlim(*rng[0])
+    ax.set_ylim(*rng[1])
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    fig.tight_layout()
+    return fig
+
+
 def export_figure(
     sample: Sample,
     kind: str,
@@ -71,6 +137,8 @@ def export_figure(
     show_count: bool = True,
     x_range: list[float] | None = None,
     y_range: list[float] | None = None,
+    density_style: str = "pseudocolor",
+    cmap: str = "viridis",
 ) -> bytes:
     """Render a Nature-styled figure for a plot and return the file bytes.
 
@@ -111,11 +179,17 @@ def export_figure(
         if yr:
             keep &= (ty >= yr[0]) & (ty <= yr[1])
         tx, ty = tx[keep], ty[keep]
-        fig = density_plot(
-            tx, ty, bins=256,
-            xlabel=x_label if show_axis_labels else "",
-            ylabel=y_label if show_axis_labels else "",
-        )
+        mpl_cmap = MPL_CMAPS.get(cmap, "viridis")
+        if density_style == "pseudocolor":
+            fig = density_plot(
+                tx, ty, bins=256, cmap=mpl_cmap,
+                xlabel=x_label if show_axis_labels else "",
+                ylabel=y_label if show_axis_labels else "",
+            )
+        else:
+            fig = _styled_density(tx, ty, density_style, mpl_cmap, xr, yr,
+                                  x_label if show_axis_labels else "",
+                                  y_label if show_axis_labels else "")
         ax = fig.axes[0]
         if xr:
             ax.set_xlim(*xr)

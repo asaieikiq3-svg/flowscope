@@ -39,7 +39,7 @@ from .store import STORE
 app = FastAPI(title="FlowScope API", version="0.1.0")
 
 # Bump together with frontend/src/api.ts API_VERSION when the API changes.
-API_VERSION = 47
+API_VERSION = 48
 
 ERROR_LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "flowscope_api_errors.log")
 
@@ -194,6 +194,8 @@ class ExportRequest(BaseModel):
     show_count: bool = True
     x_range: Optional[list[float]] = None   # reproduce on-screen zoom
     y_range: Optional[list[float]] = None
+    density_style: str = "pseudocolor"     # pseudocolor | smooth | dot | contour | zebra
+    cmap: str = "viridis"
 
 
 class GateStatsResponse(BaseModel):
@@ -650,6 +652,13 @@ class GroupStatsRequest(BaseModel):
     control_value: str = "Control"
     match_by: list[str] = ["origin", "group"]   # origin | group | subgroup
     exclude_controls: bool = True        # drop the Controls themselves (they become 1)
+    # Figure options (same as the on-screen chart)
+    chart: str = "dot"                   # dot | bar | box | violin | line
+    error_bar: str = "sem"               # sem | sd | ci95 | none
+    show_points: bool = True
+    horizontal: bool = False
+    value_range: Optional[list[float]] = None
+    ref_line: Optional[float] = None     # dashed line (Control level)
     # Figure: significance brackets
     sig: str = "stars"                   # off | stars | p
     sig_pairs: str = "all"               # all | vs_first (each vs the first group)
@@ -812,21 +821,20 @@ def _group_stats_figure(req: GroupStatsRequest) -> Response:
     import io
 
     from flowscope.plotting import apply_nature_style
-    from flowscope.plotting.figures import group_scatter
 
     res = _group_stats(req)
     data = res["_data"]
     if not data:
         raise HTTPException(status_code=400, detail="no values to plot")
-    from .stats import draw_brackets
+    from .stats import stats_figure
 
     apply_nature_style()
     ylabel = f"{req.title} {res['metric_label']}".strip()
-    # Brackets are drawn here (optional, stars or p values, selectable pairs).
-    fig = group_scatter(data, ylabel=ylabel, annotate_p=None, colors=req.colors or None)
-    if req.sig != "off":
-        draw_brackets(fig.axes[0], list(data.keys()), data, res["brackets"], req.sig)
-        fig.tight_layout()
+    fig = stats_figure(
+        data, ylabel, chart=req.chart, error_bar=req.error_bar, show_points=req.show_points,
+        horizontal=req.horizontal, value_range=req.value_range, ref_line=req.ref_line,
+        colors=req.colors or None, brackets=res["brackets"], sig=req.sig,
+    )
     buf = io.BytesIO()
     fig.savefig(buf, format=req.fmt, dpi=600, bbox_inches="tight")
     import matplotlib.pyplot as plt
@@ -1002,6 +1010,8 @@ def export(req: ExportRequest) -> Response:
             show_count=req.show_count,
             x_range=req.x_range,
             y_range=req.y_range,
+            density_style=req.density_style,
+            cmap=req.cmap,
         )
     return Response(
         content=data,

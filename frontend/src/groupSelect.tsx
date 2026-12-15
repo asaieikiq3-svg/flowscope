@@ -45,6 +45,7 @@ export interface GroupSelection {
   toggleCategory: (c: string) => void;
   setCategoriesAll: (on: boolean) => void;
   reorder: (dragged: string, target: string) => void;
+  setOrderList: (order: string[]) => void;   // e.g. sorted by value
 }
 
 export function useGroupSelection(samples: SampleMeta[], initialBy: GroupBy = "group"): GroupSelection {
@@ -87,6 +88,7 @@ export function useGroupSelection(samples: SampleMeta[], initialBy: GroupBy = "g
       cur.splice(cur.indexOf(target), 0, dragged);
       setOrder(cur);
     },
+    setOrderList: (o) => setOrder(o),
   };
 }
 

@@ -308,9 +308,13 @@ export function PlotPanel({
   return (
     <div>
       <div className="plot-toolbar">
-        <span className="muted">Add:</span>
-        <button className="seg" onClick={() => addPlot("density")}>➕ Density</button>
-        <button className="seg" onClick={() => addPlot("histogram")}>➕ Histogram</button>
+        <span className="tb-group">
+          <span className="tb-label">Plots</span>
+          <button className="seg" onClick={() => addPlot("density")}>➕ Density</button>
+          <button className="seg" onClick={() => addPlot("histogram")}>➕ Histogram</button>
+        </span>
+        <span className="tb-group">
+          <span className="tb-label">Analysis</span>
         <button
           className={statsOpen ? "seg active" : "seg"}
           title="Compare % / count / MFI of a gate between groups"
@@ -319,23 +323,27 @@ export function PlotPanel({
           📊 Group stats
         </button>
         <button
-          className={gatesOpen ? "seg active" : "seg"}
-          title="Rename, renumber or delete gates"
-          onClick={() => setGatesOpen(!gatesOpen)}
-        >
-          🧬 Gates ({gates.length})
-        </button>
-        <button
           className={overlayOpen ? "seg active" : "seg"}
           title="Overlay histograms of several samples or groups"
           onClick={() => setOverlayOpen(!overlayOpen)}
         >
           〰 Overlay
         </button>
+        </span>
+        <span className="tb-group">
+        <span className="tb-label">Gates</span>
+        <button
+          className={gatesOpen ? "seg active" : "seg"}
+          title="Rename, renumber or delete gates"
+          onClick={() => setGatesOpen(!gatesOpen)}
+        >
+          🧬 Gates ({gates.length})
+        </button>
         <span className="gate-mode" title="Gate edits apply to all samples (common gate) or only to the sample shown in the plot">
           <span className="muted">Gate edits:</span>
           <button className={!perSample ? "seg active" : "seg"} onClick={() => setPerSample(false)}>all samples</button>
           <button className={perSample ? "seg active warn" : "seg"} onClick={() => setPerSample(true)}>this sample only</button>
+        </span>
         </span>
         <span className="spacer" />
         <label className="muted">Columns</label>

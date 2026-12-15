@@ -225,3 +225,135 @@ def normalize_value(v: Optional[float], c: float, mode: str) -> Optional[float]:
     if mode == "log2":
         return _f(math.log2(v / c)) if v > 0 and c > 0 else None
     return v
+
+
+# --------------------------------------------------------------------------
+# Configurable group figure (same options as the on-screen chart)
+# --------------------------------------------------------------------------
+
+_T95 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.16, 2.145,
+        2.131, 2.12, 2.11, 2.101, 2.093, 2.086, 2.08, 2.074, 2.069, 2.064, 2.06, 2.056, 2.052, 2.048, 2.045, 2.042]
+
+
+def err_half(v: np.ndarray, kind: str) -> float:
+    n = v.size
+    if n < 2 or kind == "none":
+        return 0.0
+    sd = float(np.std(v, ddof=1))
+    if kind == "sd":
+        return sd
+    sem = sd / math.sqrt(n)
+    return sem * (_T95[n - 2] if n - 1 <= 30 else 1.96) if kind == "ci95" else sem
+
+
+def stats_figure(data: dict, ylabel: str, chart: str = "dot", error_bar: str = "sem",
+                 show_points: bool = True, horizontal: bool = False,
+                 value_range=None, ref_line=None, colors=None,
+                 brackets=None, sig: str = "stars"):
+    """Nature-style group figure: dot / bar / box / violin / line."""
+    from flowscope.plotting.figures import WONG_PALETTE, _new_fig
+
+    groups = list(data.keys())
+    vals = [np.asarray(data[g], float) for g in groups]
+    pal = list(colors) if colors else WONG_PALETTE[1:] + WONG_PALETTE[:1]
+    n = len(groups)
+    if horizontal:
+        fig, ax = _new_fig("single", aspect=max(0.45, 0.16 * n + 0.25))
+    else:
+        fig, ax = _new_fig("single", aspect=0.9)
+    pos = np.arange(n)
+    rng = np.random.default_rng(0)
+
+    # Draw in (category, value) space; swap for horizontal.
+    def plot(c, v, **kw):
+        return ax.plot(v, c, **kw) if horizontal else ax.plot(c, v, **kw)
+
+    def scatter(c, v, **kw):
+        return ax.scatter(v, c, **kw) if horizontal else ax.scatter(c, v, **kw)
+
+    means = [float(np.mean(v)) if v.size else np.nan for v in vals]
+    for i, v in enumerate(vals):
+        col = pal[i % len(pal)]
+        if chart == "bar" and v.size:
+            if horizontal:
+                ax.barh(i, means[i], height=0.6, color=col, alpha=0.6, edgecolor=col, linewidth=0.5)
+            else:
+                ax.bar(i, means[i], width=0.6, color=col, alpha=0.6, edgecolor=col, linewidth=0.5)
+        if chart == "box" and v.size:
+            bp = ax.boxplot([v], positions=[i], widths=0.5, vert=not horizontal, patch_artist=True,
+                            showfliers=False, medianprops={"color": "black", "linewidth": 0.8},
+                            whiskerprops={"linewidth": 0.5}, capprops={"linewidth": 0.5},
+                            boxprops={"linewidth": 0.5})
+            for b in bp["boxes"]:
+                b.set_facecolor(col)
+                b.set_alpha(0.5)
+        if chart == "violin" and v.size > 1:
+            vp = ax.violinplot([v], positions=[i], widths=0.7, vert=not horizontal, showextrema=False)
+            for b in vp["bodies"]:
+                b.set_facecolor(col)
+                b.set_edgecolor(col)
+                b.set_alpha(0.45)
+                b.set_linewidth(0.5)
+            plot([i], [means[i]], marker="o", markersize=2.5, color="black", linestyle="none")
+        if (chart == "dot" or show_points) and v.size:
+            jit = rng.uniform(-0.12, 0.12, size=v.size)
+            scatter(i + jit, v, s=8, c=col if chart == "dot" else "#333333", linewidths=0, alpha=0.8, zorder=3)
+        if chart in ("dot", "bar", "line") and v.size:
+            e = err_half(v, error_bar)
+            if chart != "bar":
+                plot([i - 0.2, i + 0.2], [means[i]] * 2, color="black", linewidth=1.0, zorder=4)
+            if e > 0:
+                if horizontal:
+                    ax.errorbar(means[i], i, xerr=e, color="black", capsize=2, linewidth=0.75, zorder=4)
+                else:
+                    ax.errorbar(i, means[i], yerr=e, color="black", capsize=2, linewidth=0.75, zorder=4)
+    if chart == "line":
+        plot(pos, means, color="black", linewidth=0.75, zorder=4)
+
+    if ref_line is not None:
+        (ax.axvline if horizontal else ax.axhline)(ref_line, color="#555555", linestyle="--", linewidth=0.5, zorder=1)
+
+    if horizontal:
+        ax.set_yticks(pos)
+        ax.set_yticklabels(groups)
+        ax.invert_yaxis()            # first group on top, like the screen
+        ax.set_xlabel(ylabel)
+        ax.margins(y=0.15)
+    else:
+        ax.set_xticks(pos)
+        ax.set_xticklabels(groups)
+        ax.set_ylabel(ylabel)
+        ax.margins(x=0.15)
+
+    allv = np.concatenate([v for v in vals if v.size]) if any(v.size for v in vals) else np.zeros(1)
+    top = max([float(allv.max())] + [m + err_half(v, error_bar) for m, v in zip(means, vals) if v.size])
+    bottom = min(float(allv.min()), 0.0) if chart == "bar" else float(allv.min())
+    step = ((top - bottom) or 1.0) * 0.09
+    if brackets and sig != "off":
+        idx = {g: i for i, g in enumerate(groups)}
+        for level, b in enumerate(brackets):
+            if b["a"] not in idx or b["b"] not in idx:
+                continue
+            c1, c2 = sorted((idx[b["a"]], idx[b["b"]]))
+            v = top + step * (level + 0.6)
+            t = step * 0.25
+            if horizontal:
+                ax.plot([v - t, v, v, v - t], [c1, c1, c2, c2], color="black", linewidth=0.5)
+                ax.text(v + t * 0.4, (c1 + c2) / 2, p_text(b["p"], sig), va="center", ha="left",
+                        fontsize=6 if sig == "stars" else 5)
+            else:
+                ax.plot([c1, c1, c2, c2], [v - t, v, v, v - t], color="black", linewidth=0.5)
+                ax.text((c1 + c2) / 2, v + t * 0.1, p_text(b["p"], sig), ha="center", va="bottom",
+                        fontsize=6 if sig == "stars" else 5)
+        top = top + step * (len(brackets) + 0.9)
+    lim = (ax.set_xlim if horizontal else ax.set_ylim)
+    if value_range and len(value_range) == 2 and value_range[1] > value_range[0]:
+        lim(float(value_range[0]), float(value_range[1]))
+    else:
+        cur = (ax.get_xlim() if horizontal else ax.get_ylim())
+        lo = min(cur[0], 0.0) if chart == "bar" else cur[0]
+        if ref_line is not None:
+            lo = min(lo, ref_line)
+        lim(lo, max(cur[1], top))
+    fig.tight_layout()
+    return fig
