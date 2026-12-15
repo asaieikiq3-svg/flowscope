@@ -21,6 +21,7 @@ from __future__ import annotations
 import math
 import os
 import string
+import threading
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request
@@ -32,12 +33,13 @@ from flowscope.channels import group_by_detector
 from flowscope.analysis.statistics import geometric_mfi, median_fluorescence
 from .gates import gate_mask, parent_mask
 from .plotting import TRANSFORM_DEFAULTS, density, histogram1d
+from .compute import HEAVY
 from .store import STORE
 
 app = FastAPI(title="FlowScope API", version="0.1.0")
 
 # Bump together with frontend/src/api.ts API_VERSION when the API changes.
-API_VERSION = 45
+API_VERSION = 46
 
 ERROR_LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "flowscope_api_errors.log")
 
@@ -723,10 +725,23 @@ def _group_stats(req: GroupStatsRequest) -> dict:
     }
 
 
+_stats_seq = 0
+_stats_seq_lock = threading.Lock()
+
+
 @app.post("/api/stats/groups")
 def group_stats(req: GroupStatsRequest) -> dict:
     """Per-sample values of a gated metric and a between-group comparison."""
-    res = _group_stats(req)
+    global _stats_seq
+    with _stats_seq_lock:
+        _stats_seq += 1
+        mine = _stats_seq
+    with HEAVY:   # one stats computation at a time (see backend/compute.py)
+        # The panel re-requests on every setting change; skip requests that a
+        # newer one has replaced while they were waiting (the UI ignores them).
+        if mine != _stats_seq:
+            raise HTTPException(status_code=409, detail="superseded by a newer request")
+        res = _group_stats(req)
     res.pop("_data")
     return res
 
@@ -734,13 +749,18 @@ def group_stats(req: GroupStatsRequest) -> dict:
 @app.post("/api/stats/figure")
 def group_stats_figure(req: GroupStatsRequest) -> Response:
     """Nature-style dot + mean±SEM figure with significance brackets."""
+    if req.fmt not in _MIME:
+        raise HTTPException(status_code=400, detail=f"unsupported format {req.fmt!r}")
+    with HEAVY:
+        return _group_stats_figure(req)
+
+
+def _group_stats_figure(req: GroupStatsRequest) -> Response:
     import io
 
     from flowscope.plotting import apply_nature_style
     from flowscope.plotting.figures import group_scatter
 
-    if req.fmt not in _MIME:
-        raise HTTPException(status_code=400, detail=f"unsupported format {req.fmt!r}")
     res = _group_stats(req)
     data = res["_data"]
     if not data:
@@ -832,7 +852,8 @@ def _overlay(req: OverlayRequest) -> dict:
 
 @app.post("/api/overlay")
 def overlay_data(req: OverlayRequest) -> dict:
-    return _overlay(req)
+    with HEAVY:
+        return _overlay(req)
 
 
 @app.post("/api/overlay/figure")
@@ -841,8 +862,9 @@ def overlay_fig(req: OverlayRequest) -> Response:
 
     if req.fmt not in _MIME:
         raise HTTPException(status_code=400, detail=f"unsupported format {req.fmt!r}")
-    data = overlay_figure(_overlay(req), req.transform, req.fmt, req.offset, req.fill,
-                          colors=req.colors, line_width=req.line_width)
+    with HEAVY:
+        data = overlay_figure(_overlay(req), req.transform, req.fmt, req.offset, req.fill,
+                              colors=req.colors, line_width=req.line_width)
     return Response(
         content=data, media_type=_MIME[req.fmt],
         headers={"Content-Disposition": f'attachment; filename="flowscope_overlay.{req.fmt}"'},
@@ -910,23 +932,24 @@ def export(req: ExportRequest) -> Response:
     if req.fmt not in _MIME:
         raise HTTPException(status_code=400, detail=f"unsupported format {req.fmt!r}")
 
-    data = export_figure(
-        sample=s,
-        kind=req.kind,
-        x=req.x,
-        y=req.y,
-        transform=req.transform,
-        parent_gates=[g.model_dump() for g in req.parent_gates],
-        gate=req.gate.model_dump() if req.gate else None,
-        fmt=req.fmt,
-        dpi=req.dpi,
-        x_label=STORE.channel_label(req.x, s.origin),
-        y_label=STORE.channel_label(req.y, s.origin) if req.y else "",
-        show_axis_labels=req.show_axis_labels,
-        show_count=req.show_count,
-        x_range=req.x_range,
-        y_range=req.y_range,
-    )
+    with HEAVY:
+        data = export_figure(
+            sample=s,
+            kind=req.kind,
+            x=req.x,
+            y=req.y,
+            transform=req.transform,
+            parent_gates=[g.model_dump() for g in req.parent_gates],
+            gate=req.gate.model_dump() if req.gate else None,
+            fmt=req.fmt,
+            dpi=req.dpi,
+            x_label=STORE.channel_label(req.x, s.origin),
+            y_label=STORE.channel_label(req.y, s.origin) if req.y else "",
+            show_axis_labels=req.show_axis_labels,
+            show_count=req.show_count,
+            x_range=req.x_range,
+            y_range=req.y_range,
+        )
     return Response(
         content=data,
         media_type=_MIME[req.fmt],
