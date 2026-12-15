@@ -91,7 +91,7 @@ export interface SessionInfo {
 }
 
 // Must match backend/main.py API_VERSION.
-export const API_VERSION = 46;
+export const API_VERSION = 47;
 
 export interface DensityData {
   kind: "density";
@@ -377,6 +377,12 @@ export interface GroupStatsRequest {
   filter_subgroups?: string[];   // only samples in these subgroups ("—" = none)
   filter_origins?: string[];     // only samples from these folders / .atx
   colors?: string[];             // figure colour per compared group
+  // Normalise each sample to its Control (same folder / group ...).
+  normalize?: "none" | "ratio" | "percent" | "diff" | "log2";
+  control_field?: "group" | "subgroup";
+  control_value?: string;
+  match_by?: string[];           // "origin" | "group" | "subgroup"
+  exclude_controls?: boolean;
   parametric: boolean;
   equal_var: boolean;
   sig?: "off" | "stars" | "p";
@@ -412,6 +418,9 @@ export interface StatsRow {
   value?: number | null;
   origin?: string | null;
   channel_label?: string | null;
+  raw_value?: number | null;      // before Control normalisation
+  control_value?: number | null;  // mean of the matched Control(s)
+  control_names?: string[];
 }
 
 export interface GroupStatsResult {
@@ -427,4 +436,5 @@ export interface GroupStatsResult {
   metric_label: string;
   brackets: { a: string; b: string; p: number | null }[];
   channel_labels: string[];   // >1 = the MFI channel is a different marker in some samples
+  n_no_control: number;       // samples left out: no matching Control
 }

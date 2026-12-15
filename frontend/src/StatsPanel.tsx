@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   api,
-  type GroupBy,
   type GroupStatsRequest,
   type GroupStatsResult,
   type SampleMeta,
@@ -10,6 +9,16 @@ import {
 import { ChannelPicker } from "./ChannelPicker";
 import { type Gate, nOverrides, resolveChain } from "./gates";
 import { colorAt, colorsFor, PaletteEditor, usePalette } from "./palette";
+import { GroupSelectorControls, useGroupSelection } from "./groupSelect";
+
+export type NormalizeMode = "none" | "ratio" | "percent" | "diff" | "log2";
+const NORMALIZE: { id: NormalizeMode; label: string }[] = [
+  { id: "none", label: "off" },
+  { id: "ratio", label: "÷ Control (ratio)" },
+  { id: "percent", label: "% of Control" },
+  { id: "log2", label: "log2 fold change" },
+  { id: "diff", label: "− Control (difference)" },
+];
 
 // Group statistics: pick a gate (population) and a metric (% / count / MFI),
 // compare it between groups. Every sample is gated with the same (shared) gate
@@ -24,12 +33,6 @@ const METRICS: { id: StatsMetric; label: string }[] = [
 ];
 
 
-function groupKey(s: SampleMeta, by: GroupBy): string {
-  const g = s.group ?? "ungrouped";
-  if (by === "subgroup") return s.subgroup ?? "—";
-  if (by === "group+subgroup") return s.subgroup ? `${g} / ${s.subgroup}` : g;
-  return g;
-}
 
 export function stars(p: number | null | undefined): string {
   if (p == null || !isFinite(p)) return "n.s.";
@@ -63,14 +66,15 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
   const [gateId, setGateId] = useState<string>("");
   const [metric, setMetric] = useState<StatsMetric>("percent_parent");
   const [channel, setChannel] = useState<string | null>(null);
-  const [groupBy, setGroupBy] = useState<GroupBy>("group");
-  const [excluded, setExcluded] = useState<Set<string>>(new Set());
-  const [groupsOff, setGroupsOff] = useState<Set<string>>(new Set());
-  const [subsOff, setSubsOff] = useState<Set<string>>(new Set());
-  const [originsOff, setOriginsOff] = useState<Set<string>>(new Set());
+  const sel = useGroupSelection(samples);
   const [colors, setColors] = usePalette("stats");
-  const [order, setOrder] = useState<string[]>([]);
-  const [dragKey, setDragKey] = useState<string | null>(null);
+  // Control normalisation: each sample's value relative to the Control
+  // measured in the same folder (= same day) and, optionally, same group.
+  const [norm, setNorm] = useState<NormalizeMode>("none");
+  const [ctrlField, setCtrlField] = useState<"subgroup" | "group">("subgroup");
+  const [ctrlValue, setCtrlValue] = useState("Control");
+  const [matchBy, setMatchBy] = useState<string[]>(["origin", "group"]);
+  const [excludeCtrl, setExcludeCtrl] = useState(true);
   const [sig, setSig] = useState<"off" | "stars" | "p">("stars");
   const [sigPairs, setSigPairs] = useState<"all" | "vs_first">("all");
   const [sigOnly, setSigOnly] = useState(false);
@@ -82,23 +86,8 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
   const [showRows, setShowRows] = useState(false);
   const [figFmt, setFigFmt] = useState("pdf");
 
-  // Sample filters (the dimension that is NOT being compared), e.g. group "2h"
-  // only + compare by subgroup = Control vs drug A vs drug B within 2h; or
-  // subgroup "Control" only + compare by group = 0h vs 2h vs 12h.
-  const allGroupNames = [...new Set(samples.map((s) => s.group ?? "ungrouped"))];
-  const allSubNames = [...new Set(samples.map((s) => s.subgroup ?? "—"))];
-  const allOrigins = [...new Set(samples.map((s) => s.origin ?? "—"))];
-  const filtered = samples.filter(
-    (s) => !groupsOff.has(s.group ?? "ungrouped") && !subsOff.has(s.subgroup ?? "—") &&
-      !originsOff.has(s.origin ?? "—")
-  );
-  // Compared categories, in the user's drag order, then first-seen order.
-  const seen = [...new Set(filtered.map((s) => groupKey(s, groupBy)))];
-  const allGroups = [
-    ...order.filter((k) => seen.includes(k)),
-    ...seen.filter((k) => !order.includes(k)),
-  ];
-  const groups = allGroups.filter((g) => !excluded.has(g));
+  const groups = sel.categories;
+  const ctrlOptions = [...new Set(samples.map((s) => (ctrlField === "group" ? s.group : s.subgroup) ?? "").filter(Boolean))];
   const needsChannel = metric === "median" || metric === "geo_mean";
   const gate = gates.find((g) => g.id === gateId);
   const chain = gateId ? resolveChain(gates, gateId) : [];
@@ -107,11 +96,16 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
     gate_chain: chain,
     channel: needsChannel ? channel ?? undefined : undefined,
     metric,
-    group_by: groupBy,
+    group_by: sel.groupBy,
     groups,
-    filter_groups: groupsOff.size ? allGroupNames.filter((g) => !groupsOff.has(g)) : undefined,
-    filter_subgroups: subsOff.size ? allSubNames.filter((g) => !subsOff.has(g)) : undefined,
-    filter_origins: originsOff.size ? allOrigins.filter((g) => !originsOff.has(g)) : undefined,
+    filter_groups: sel.groupsOff.size ? sel.allGroupNames.filter((g) => !sel.groupsOff.has(g)) : undefined,
+    filter_subgroups: sel.subsOff.size ? sel.allSubNames.filter((g) => !sel.subsOff.has(g)) : undefined,
+    filter_origins: sel.originsOff.size ? sel.allOrigins.filter((g) => !sel.originsOff.has(g)) : undefined,
+    normalize: norm,
+    control_field: ctrlField,
+    control_value: ctrlValue,
+    match_by: matchBy.filter((m) => m !== ctrlField),
+    exclude_controls: excludeCtrl,
     colors: colorsFor(colors, groups.length),
     parametric,
     equal_var: equalVar,
@@ -120,19 +114,6 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
     sig_only: sigOnly,
   };
 
-  function reorder(target: string) {
-    if (!dragKey || dragKey === target) return;
-    const cur = allGroups.filter((k) => k !== dragKey);
-    cur.splice(cur.indexOf(target), 0, dragKey);
-    setOrder(cur);
-    setDragKey(null);
-  }
-
-  const toggleIn = (set: Set<string>, v: string) => {
-    const n = new Set(set);
-    if (n.has(v)) n.delete(v); else n.add(v);
-    return n;
-  };
   const reqKey = JSON.stringify(req) + samples.map((s) => `${s.id}:${s.group}:${s.subgroup}`).join("|");
 
   // Recompute (debounced) whenever anything changes, including gate edits.
@@ -171,14 +152,14 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
 
   function downloadCsv() {
     if (!res) return;
-    const head = ["sample", "group", "n_total", "n_parent", "n_gate", "percent_parent", "percent_total", "median", "geo_mean", "value"];
+    const head = ["sample", "folder", "group", "n_total", "n_parent", "n_gate", "percent_parent", "percent_total", "median", "geo_mean", "raw_value", "control_value", "value"];
     const esc = (v: unknown) => {
       const s = v == null ? "" : String(v);
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const lines = [head.join(",")].concat(
       res.rows.map((r) =>
-        [r.name, r.group, r.n_total, r.n_parent, r.n_gate, r.percent_parent, r.percent_total, r.median, r.geo_mean, r.value]
+        [r.name, r.origin, r.group, r.n_total, r.n_parent, r.n_gate, r.percent_parent, r.percent_total, r.median, r.geo_mean, r.raw_value, r.control_value, r.value]
           .map(esc).join(",")
       )
     );
@@ -205,77 +186,51 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
         )}
       </div>
 
-      <div className="stats-controls">
-        <span className="muted">Compare</span>
-        <select
-          value={groupBy}
-          onChange={(e) => {
-            setGroupBy(e.target.value as GroupBy);
-            setExcluded(new Set()); setGroupsOff(new Set()); setSubsOff(new Set()); setOrder([]);
-          }}
-          title="What to compare"
-        >
-          <option value="group">groups</option>
-          <option value="subgroup">subgroups</option>
-          <option value="group+subgroup">group / subgroup combinations</option>
-        </select>
-        {groupBy !== "group" && (
-          <FilterChips
-            label="within groups"
-            names={allGroupNames}
-            off={groupsOff}
-            onToggle={(v) => setGroupsOff((s) => toggleIn(s, v))}
-            onAll={() => setGroupsOff(new Set())}
-            onNone={() => setGroupsOff(new Set(allGroupNames))}
-          />
-        )}
-        {groupBy !== "subgroup" && (
-          <FilterChips
-            label="within subgroups"
-            names={allSubNames}
-            off={subsOff}
-            onToggle={(v) => setSubsOff((s) => toggleIn(s, v))}
-            onAll={() => setSubsOff(new Set())}
-            onNone={() => setSubsOff(new Set(allSubNames))}
-          />
-        )}
-        {allOrigins.length > 1 && (
-          <FilterChips
-            label="within folders"
-            names={allOrigins}
-            off={originsOff}
-            onToggle={(v) => setOriginsOff((s) => toggleIn(s, v))}
-            onAll={() => setOriginsOff(new Set())}
-            onNone={() => setOriginsOff(new Set(allOrigins))}
-          />
-        )}
-      </div>
+      <GroupSelectorControls
+        sel={sel}
+        colorOf={(i) => colorAt(colors, i)}
+        orderHint="Click to include / exclude, drag to reorder (the first one is the reference for 'vs first')"
+      />
 
-      <div className="stats-controls">
-        <span className="muted" title="Click to include / exclude, drag to reorder (the first one is the reference for 'vs first')">
-          Order
+      <div className="stats-controls normalize-row">
+        <span className="muted" title="Divide (or subtract) each sample's value by its own Control, e.g. drug A / Control of the same day">
+          Normalize to Control
         </span>
-        <button className="link-btn" onClick={() => setExcluded(new Set())}>all</button>
-        <button className="link-btn" onClick={() => setExcluded(new Set(allGroups))}>none</button>
-        <div className="group-chips">
-          {allGroups.map((g) => (
-            <button
-              key={g}
-              draggable
-              className={(excluded.has(g) ? "chip off" : "chip") + (dragKey === g ? " dragging" : "")}
-              title="Click: include/exclude · drag: reorder"
-              onClick={() => setExcluded((prev) => toggleIn(prev, g))}
-              onDragStart={(e) => { e.dataTransfer.setData("text/plain", g); setDragKey(g); }}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => { e.preventDefault(); reorder(g); }}
-              onDragEnd={() => setDragKey(null)}
-            >
-              {!excluded.has(g) && <span className="swatch" style={{ background: colorAt(colors, groups.indexOf(g)) }} />}
-              {g}
-            </button>
-          ))}
-          {allGroups.length === 0 && <span className="muted">no samples match the filters</span>}
-        </div>
+        <select value={norm} onChange={(e) => setNorm(e.target.value as NormalizeMode)}>
+          {NORMALIZE.map((n) => <option key={n.id} value={n.id}>{n.label}</option>)}
+        </select>
+        {norm !== "none" && (
+          <>
+            <span className="muted">Control =</span>
+            <select value={ctrlField} onChange={(e) => {
+              const f = e.target.value as "subgroup" | "group";
+              setCtrlField(f);
+              setMatchBy(f === "subgroup" ? ["origin", "group"] : ["origin", "subgroup"]);
+            }}>
+              <option value="subgroup">subgroup</option>
+              <option value="group">group</option>
+            </select>
+            <select value={ctrlValue} onChange={(e) => setCtrlValue(e.target.value)}>
+              {!ctrlOptions.includes(ctrlValue) && <option value={ctrlValue}>{ctrlValue} (not found)</option>}
+              {ctrlOptions.map((o) => <option key={o} value={o}>{o}</option>)}
+            </select>
+            <span className="muted">paired by same</span>
+            {(["origin", "group", "subgroup"] as const).filter((m) => m !== ctrlField).map((m) => (
+              <label key={m} className="export-check">
+                <input
+                  type="checkbox"
+                  checked={matchBy.includes(m)}
+                  onChange={(e) => setMatchBy((prev) => (e.target.checked ? [...prev, m] : prev.filter((x) => x !== m)))}
+                />
+                {m === "origin" ? "folder (day)" : m}
+              </label>
+            ))}
+            <label className="export-check" title="Controls become 1 (or 100 %, 0) after normalisation">
+              <input type="checkbox" checked={excludeCtrl} onChange={(e) => setExcludeCtrl(e.target.checked)} />
+              hide Controls
+            </label>
+          </>
+        )}
       </div>
 
       <div className="stats-controls">
@@ -324,6 +279,12 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
       )}
       {chain.some((g) => g.overrides) && (
         <div className="muted">Per-sample ranges in use: {gates.filter((g) => nOverrides(g) > 0).map((g) => `${g.name} (${nOverrides(g)})`).join(", ")}</div>
+      )}
+
+      {res && norm !== "none" && res.n_no_control > 0 && (
+        <div className="banner info">
+          {res.n_no_control} sample(s) have no {ctrlField} "{ctrlValue}" in the same {matchBy.filter((m) => m !== ctrlField).map((m) => (m === "origin" ? "folder" : m)).join(" + ") || "data set"} and were left out — see per-sample values.
+        </div>
       )}
 
       {err && <div className="banner error">Error: {err}</div>}
@@ -391,20 +352,27 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
             <div className="mgr-table-wrap stats-rows">
               <table className="mgr-table">
                 <thead>
-                  <tr><th>Sample</th><th>Group</th><th>Total</th><th>Parent</th><th>Gate</th><th>% parent</th><th>% total</th><th>Median</th><th>Geo-mean</th><th>Channel</th></tr>
+                  <tr><th>Sample</th><th>Group</th><th>Total</th><th>Parent</th><th>Gate</th><th>% parent</th><th>% total</th><th>Median</th><th>Geo-mean</th><th>Channel</th>{norm !== "none" && <><th>Value</th><th>Control</th><th>Normalized</th></>}</tr>
                 </thead>
                 <tbody>
                   {res.rows.map((r) => (
                     <tr key={r.sample_id}>
                       <td className="sample-name">{r.name}</td><td>{r.group}</td>
                       {r.error ? (
-                        <td colSpan={8} className="muted">{r.error}</td>
+                        <td colSpan={norm !== "none" ? 11 : 8} className="muted">{r.error}</td>
                       ) : (
                         <>
                           <td>{r.n_total?.toLocaleString()}</td><td>{r.n_parent?.toLocaleString()}</td>
                           <td>{r.n_gate?.toLocaleString()}</td><td>{fmt(r.percent_parent)}</td>
                           <td>{fmt(r.percent_total)}</td><td>{fmt(r.median, 1)}</td><td>{fmt(r.geo_mean, 1)}</td>
                           <td className="muted">{r.channel_label ?? ""}</td>
+                          {norm !== "none" && (
+                            <>
+                              <td>{fmt(r.raw_value)}</td>
+                              <td className="muted" title={r.control_names?.join(", ") ?? ""}>{fmt(r.control_value)}</td>
+                              <td><b>{fmt(r.value, 3)}</b></td>
+                            </>
+                          )}
                         </>
                       )}
                     </tr>
@@ -519,34 +487,3 @@ function niceTicks(lo: number, hi: number): number[] {
 }
 
 const fmtTick = (v: number) => (Math.abs(v) >= 1e4 ? v.toExponential(0) : String(+v.toPrecision(3)));
-
-function FilterChips({
-  label,
-  names,
-  off,
-  onToggle,
-  onAll,
-  onNone,
-}: {
-  label: string;
-  names: string[];
-  off: Set<string>;
-  onToggle: (v: string) => void;
-  onAll: () => void;
-  onNone: () => void;
-}) {
-  return (
-    <span className="filter-chips">
-      <span className="muted">{label}</span>
-      <button className="link-btn" title="Select all" onClick={onAll}>all</button>
-      <button className="link-btn" title="Deselect all" onClick={onNone}>none</button>
-      <span className="group-chips">
-        {names.map((n) => (
-          <button key={n} className={off.has(n) ? "chip off" : "chip"} title="Click to include / exclude" onClick={() => onToggle(n)}>
-            {n}
-          </button>
-        ))}
-      </span>
-    </span>
-  );
-}

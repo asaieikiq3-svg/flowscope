@@ -5,6 +5,7 @@ import { drawTicks, PAD } from "./axes";
 import { type Gate, resolveChain } from "./gates";
 import { matchesQuery } from "./SampleTree";
 import { colorAt, colorsFor, PaletteEditor, usePalette } from "./palette";
+import { GroupSelectorControls, useGroupSelection } from "./groupSelect";
 
 // On the dark screen, pure black curves would be invisible.
 const screenColor = (c: string) => (/^#0{3}(0{3})?$/i.test(c) ? "#bbbbbb" : c);
@@ -15,7 +16,9 @@ const screenColor = (c: string) => (/^#0{3}(0{3})?$/i.test(c) ? "#bbbbbb" : c);
 const W = 560;
 const H = 300;
 
-type Mode = "samples" | "groups";
+// samples: pick individual samples. pooled: one curve per group / subgroup /
+// combination, pooling all events of its samples (same selector as Group stats).
+type Mode = "samples" | "pooled";
 
 export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates: Gate[] }) {
   const [gateId, setGateId] = useState("");
@@ -23,7 +26,8 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
   const [transform, setTransform] = useState("log10");
   const [transforms, setTransforms] = useState<string[]>(["linear", "log10", "asinh", "logicle"]);
   const [mode, setMode] = useState<Mode>("samples");
-  const [picked, setPicked] = useState<string[]>([]);       // sample ids or group names, in pick order
+  const [picked, setPicked] = useState<string[]>([]);       // sample ids, in pick order
+  const sel = useGroupSelection(samples);
   const [query, setQuery] = useState("");
   const [normalize, setNormalize] = useState<"none" | "max" | "area">("max");
   const [offset, setOffset] = useState(false);
@@ -56,16 +60,19 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
     if (gateId && !gates.some((g) => g.id === gateId)) setGateId("");
   }, [gates, gateId]);
 
-  const groupNames = [...new Set(samples.map((s) => s.group ?? "ungrouped"))];
-  const validPicked = picked.filter((p) =>
-    mode === "samples" ? samples.some((s) => s.id === p) : groupNames.includes(p)
-  );
+  const validPicked = picked.filter((p) => samples.some((s) => s.id === p));
 
-  const series = validPicked.map((p) =>
+  const series =
     mode === "samples"
-      ? { label: samples.find((s) => s.id === p)!.name, sample_ids: [p] }
-      : { label: p, sample_ids: samples.filter((s) => (s.group ?? "ungrouped") === p).map((s) => s.id) }
-  );
+      ? validPicked.map((p) => {
+          const s = samples.find((x) => x.id === p)!;
+          // Same names in several groups/days: add group and folder to the label.
+          const dup = samples.filter((x) => x.name === s.name).length > 1;
+          return { label: dup ? `${s.name} (${s.group ?? "—"}, ${s.origin ?? "—"})` : s.name, sample_ids: [p] };
+        })
+      : sel.categories
+          .map((c) => ({ label: c, sample_ids: sel.samplesFor(c).map((s) => s.id) }))
+          .filter((sr) => sr.sample_ids.length > 0);
   const chain = gateId ? resolveChain(gates, gateId) : [];
   const xRange: [number, number] | undefined = transform === "log10" ? range : undefined;
   const req = channel
@@ -110,7 +117,8 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
   const visibleSamples = samples.filter((s) => matchesQuery(s, query));
   const byGroup = new Map<string, SampleMeta[]>();
   for (const s of visibleSamples) {
-    const g = s.group ?? "ungrouped";
+    // Folder / group sections: the same sample names repeat across days.
+    const g = `${s.origin ?? "—"} / ${s.group ?? "ungrouped"}`;
     if (!byGroup.has(g)) byGroup.set(g, []);
     byGroup.get(g)!.push(s);
   }
@@ -165,28 +173,21 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
 
       <div className="stats-controls">
         <div className="param-buttons">
-          <button className={mode === "samples" ? "seg active" : "seg"} onClick={() => { setMode("samples"); setPicked([]); }}>by sample</button>
-          <button className={mode === "groups" ? "seg active" : "seg"} onClick={() => { setMode("groups"); setPicked([]); }}>by group (pooled)</button>
+          <button className={mode === "samples" ? "seg active" : "seg"} onClick={() => setMode("samples")}>by sample</button>
+          <button className={mode === "pooled" ? "seg active" : "seg"} onClick={() => setMode("pooled")}>by group / subgroup (pooled)</button>
         </div>
         {mode === "samples" && (
           <input type="text" className="small-input" placeholder="Search samples" value={query} onChange={(e) => setQuery(e.target.value)} />
         )}
-        {validPicked.length > 0 && <button className="link-btn" onClick={() => setPicked([])}>clear ({validPicked.length})</button>}
+        {mode === "samples" && validPicked.length > 0 && <button className="link-btn" onClick={() => setPicked([])}>clear ({validPicked.length})</button>}
       </div>
 
-      <div className="overlay-pick">
-        {mode === "groups" ? (
-          <div className="group-chips">
-            {groupNames.map((g) => {
-              const i = validPicked.indexOf(g);
-              return (
-                <button key={g} className={i >= 0 ? "chip" : "chip off"} style={i >= 0 ? { borderColor: colorOf(i) } : undefined} onClick={() => toggle(g)}>
-                  {i >= 0 && <span className="swatch" style={{ background: colorOf(i) }} />}{g}
-                </button>
-              );
-            })}
-          </div>
-        ) : (
+      {mode === "pooled" && (
+        <GroupSelectorControls sel={sel} colorOf={colorOf} orderHint="Click to include / exclude a curve, drag to reorder" />
+      )}
+
+      {mode === "samples" && <div className="overlay-pick">
+        {(
           [...byGroup.entries()].map(([g, items]) => (
             <div key={g} className="overlay-group">
               <span className="group-name">{g}</span>
@@ -204,11 +205,11 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
             </div>
           ))
         )}
-      </div>
+      </div>}
 
       {err && <div className="banner error">Error: {err}</div>}
       {!channel && <p className="muted">Pick a channel.</p>}
-      {series.length === 0 && <p className="muted">Click samples (or groups) to overlay them.</p>}
+      {series.length === 0 && <p className="muted">{mode === "samples" ? "Click samples to overlay them." : "Include at least one group / subgroup."}</p>}
 
       {res && series.length > 0 && (
         <div className={busy ? "stats-result stale" : "stats-result"}>
