@@ -14,6 +14,7 @@ import { PlotCanvas } from "./PlotCanvas";
 import { GatePlot } from "./GatePlot";
 import { HistogramGate } from "./HistogramGate";
 import { type View, ZoomPanLayer } from "./ZoomPanLayer";
+import { COLORMAPS, type Colormap, DENSITY_STYLES, type DensityStyle } from "./densityStyles";
 import {
   type Gate,
   type GateKind,
@@ -35,6 +36,8 @@ export interface PlotSpec {
   ownGateId?: string | null;
   gateTool?: GateKind;        // selected gate shape to draw
   view?: View | null;         // zoom/pan display range; null/undefined = auto
+  densityStyle?: DensityStyle; // density look (default pseudocolor)
+  cmap?: Colormap;             // density colour map (default viridis)
 }
 
 const DENSITY_TOOLS: GateKind[] = ["polygon", "rectangle", "ellipse", "quadrant"];
@@ -326,6 +329,18 @@ export function PlotCard({
               <option key={t} value={t}>{t}</option>
             ))}
           </select>
+          {kind === "density" && (
+            <>
+              <select title="Density plot style" value={spec.densityStyle ?? "pseudocolor"}
+                onChange={(e) => onChange({ densityStyle: e.target.value as DensityStyle })}>
+                {DENSITY_STYLES.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+              </select>
+              <select title="Colour map" value={spec.cmap ?? "viridis"}
+                onChange={(e) => onChange({ cmap: e.target.value as Colormap })}>
+                {COLORMAPS.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </>
+          )}
           {/* Gate shape selector (density only; histogram uses range). */}
           {kind === "density" && (
             <div className="param-buttons">
@@ -393,11 +408,14 @@ export function PlotCard({
                   xChannel={x ?? ""}
                   yChannel={y ?? ""}
                   label={gateLabel}
+                  densityStyle={spec.densityStyle}
+                  cmap={spec.cmap}
                   onShapeChange={userShape}
                   onFinish={userFinish}
                 />
               ) : (
-                <PlotCanvas data={data} width={320} height={300} transform={transform} />
+                <PlotCanvas data={data} width={320} height={300} transform={transform}
+                  densityStyle={spec.densityStyle} cmap={spec.cmap} />
               )}
             </ZoomPanLayer>
 
@@ -568,6 +586,8 @@ function ExportControls({
         // Export what is on screen, including the current zoom.
         x_range: view?.x,
         y_range: spec.kind === "density" ? view?.y : undefined,
+        density_style: spec.densityStyle ?? "pseudocolor",
+        cmap: spec.cmap ?? "viridis",
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 // Figure colour palettes: presets + per-series custom colours, remembered in
 // the browser (localStorage) per use ("overlay", "stats").
@@ -36,7 +36,110 @@ export function colorsFor(colors: string[], n: number): string[] {
   return Array.from({ length: Math.max(n, 1) }, (_, i) => colorAt(colors, i));
 }
 
-// Preset picker + one colour swatch per series (click to change that colour).
+// Colour panel: a grid of ready-made colours, recently used colours (shared
+// by every graph, remembered in the browser), a hex field and the system picker.
+const GRID: string[][] = [
+  ["#000000", "#404040", "#7F7F7F", "#A6A6A6", "#D9D9D9", "#FFFFFF"],
+  ["#E64B35", "#D55E00", "#F39B7F", "#E69F00", "#F0E442", "#FFD92F"],
+  ["#00A087", "#009E73", "#59A14F", "#A6D854", "#91D1C2", "#66C2A5"],
+  ["#3C5488", "#0072B2", "#4E79A7", "#56B4E9", "#4DBBD5", "#8DA0CB"],
+  ["#7E6148", "#9C755F", "#B07AA1", "#CC79A7", "#E78AC3", "#FF9DA7"],
+  ["#8B0000", "#B22222", "#1F3A93", "#2E8B57", "#6A3D9A", "#B15928"],
+];
+const RECENT_KEY = "fs-recent-colors";
+const MAX_RECENT = 12;
+
+function loadRecent(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((c) => typeof c === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function pushRecent(c: string) {
+  const v = [c.toUpperCase(), ...loadRecent().filter((x) => x.toUpperCase() !== c.toUpperCase())].slice(0, MAX_RECENT);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(v));
+}
+
+export function ColorButton({
+  value,
+  onChange,
+  title,
+}: {
+  value: string;
+  onChange: (c: string) => void;
+  title?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [hex, setHex] = useState(value);
+  const [recent, setRecent] = useState<string[]>([]);
+  const ref = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => { setHex(value); }, [value]);
+  useEffect(() => {
+    if (!open) return;
+    setRecent(loadRecent());
+    const onDown = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const t = window.setTimeout(() => document.addEventListener("mousedown", onDown), 0);
+    document.addEventListener("keydown", onKey);
+    return () => { window.clearTimeout(t); document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [open]);
+
+  const pick = (c: string, close = true) => {
+    onChange(c);
+    pushRecent(c);
+    setRecent(loadRecent());
+    if (close) setOpen(false);
+  };
+  const Sw = ({ c }: { c: string }) => (
+    <button
+      className={c.toUpperCase() === value.toUpperCase() ? "cp-cell sel" : "cp-cell"}
+      style={{ background: c }}
+      title={c}
+      onClick={() => pick(c)}
+    />
+  );
+
+  return (
+    <span ref={ref} className="color-button-wrap">
+      <button className="color-button" style={{ background: value }} title={title ?? value} onClick={() => setOpen(!open)} />
+      {open && (
+        <div className="color-panel">
+          {recent.length > 0 && (
+            <>
+              <div className="cp-head">Recent</div>
+              <div className="cp-row">{recent.map((c) => <Sw key={`r-${c}`} c={c} />)}</div>
+            </>
+          )}
+          <div className="cp-head">Colours</div>
+          {GRID.map((row, i) => (
+            <div key={i} className="cp-row">{row.map((c) => <Sw key={c} c={c} />)}</div>
+          ))}
+          <div className="cp-custom">
+            <input
+              className="cp-hex"
+              value={hex}
+              onChange={(e) => setHex(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && /^#[0-9a-f]{6}$/i.test(hex)) pick(hex); }}
+              title="Hex colour, e.g. #E64B35 (Enter)"
+            />
+            <label className="cp-more" title="System colour picker">
+              ⋯
+              <input type="color" value={/^#[0-9a-f]{6}$/i.test(value) ? value : "#888888"}
+                onChange={(e) => onChange(e.target.value)}
+                onBlur={(e) => pushRecent(e.target.value)} />
+            </label>
+          </div>
+        </div>
+      )}
+    </span>
+  );
+}
+
+// Preset picker + one colour button per series (click to open the colour panel).
 export function PaletteEditor({
   colors,
   onChange,
@@ -56,18 +159,18 @@ export function PaletteEditor({
         {Object.keys(PRESETS).map((p) => <option key={p} value={p}>{p}</option>)}
       </select>
       {labels.map((l, i) => (
-        <label key={`${l}-${i}`} className="color-swatch" title={`${l} — click to change`}>
-          <input
-            type="color"
+        <span key={`${l}-${i}`} className="color-swatch">
+          <ColorButton
             value={current[i]}
-            onChange={(e) => {
+            title={`${l} — click to change`}
+            onChange={(c) => {
               const next = colorsFor(colors, Math.max(labels.length, colors.length));
-              next[i] = e.target.value;
+              next[i] = c;
               onChange(next);
             }}
           />
           <span>{l}</span>
-        </label>
+        </span>
       ))}
     </div>
   );

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { DensityData } from "./api";
 import type { GateKind, GateShape } from "./gates";
 import { drawTicks } from "./axes";
+import { type Colormap, type DensityStyle, drawDensityStyled } from "./densityStyles";
 
 // Density plot with a multi-shape gating overlay. Canvas draws the density; an
 // SVG on top draws/edits the gate. All shape params are in DISPLAY coordinates.
@@ -15,23 +16,6 @@ import { drawTicks } from "./axes";
 //   against the element under the cursor, so moves never jump.
 
 const PAD = { left: 48, right: 12, top: 12, bottom: 40 };
-
-function viridis(t: number): string {
-  const stops: [number, [number, number, number]][] = [
-    [0.0, [68, 1, 84]], [0.25, [59, 82, 139]], [0.5, [33, 145, 140]],
-    [0.75, [94, 201, 98]], [1.0, [253, 231, 37]],
-  ];
-  for (let i = 0; i < stops.length - 1; i++) {
-    const [a, ca] = stops[i];
-    const [b, cb] = stops[i + 1];
-    if (t >= a && t <= b) {
-      const f = (t - a) / (b - a || 1);
-      const c = [0, 1, 2].map((k) => Math.round(ca[k] + f * (cb[k] - ca[k])));
-      return `rgb(${c[0]},${c[1]},${c[2]})`;
-    }
-  }
-  return "rgb(253,231,37)";
-}
 
 type DragState =
   | { kind: "rect"; corner: "min" | "max" }
@@ -51,6 +35,8 @@ export function GatePlot({
   xChannel,
   yChannel,
   label,
+  densityStyle = "pseudocolor",
+  cmap = "viridis",
   width = 320,
   height = 300,
   onShapeChange,
@@ -65,6 +51,8 @@ export function GatePlot({
   xChannel: string;
   yChannel: string;
   label?: string;              // e.g. "Gate 1  42.3%", drawn next to the gate
+  densityStyle?: DensityStyle;
+  cmap?: Colormap;
   width?: number;
   height?: number;
   onShapeChange: (s: GateShape) => void;
@@ -101,24 +89,7 @@ export function GatePlot({
     ctx.clearRect(0, 0, width, height);
     ctx.fillStyle = "#0b0d12";
     ctx.fillRect(PAD.left, PAD.top, plotW, plotH);
-    const ny = data.counts.length;
-    const nx = ny ? data.counts[0].length : 0;
-    if (nx && ny) {
-      let maxc = 0;
-      for (const row of data.counts) for (const c of row) if (c > maxc) maxc = c;
-      if (maxc > 0) {
-        const logMax = Math.log1p(maxc);
-        const cw = plotW / nx;
-        const ch = plotH / ny;
-        for (let yi = 0; yi < ny; yi++)
-          for (let xi = 0; xi < nx; xi++) {
-            const c = data.counts[yi][xi];
-            if (!c) continue;
-            ctx.fillStyle = viridis(Math.log1p(c) / logMax);
-            ctx.fillRect(PAD.left + xi * cw, PAD.top + (ny - 1 - yi) * ch, Math.ceil(cw), Math.ceil(ch));
-          }
-      }
-    }
+    drawDensityStyled(ctx, data, PAD.left, PAD.top, plotW, plotH, densityStyle, cmap);
     ctx.strokeStyle = "#444a57";
     ctx.lineWidth = 1;
     ctx.strokeRect(PAD.left, PAD.top, plotW, plotH);
@@ -132,7 +103,7 @@ export function GatePlot({
     ctx.rotate(-Math.PI / 2);
     ctx.fillText(data.y_label, 0, 0);
     ctx.restore();
-  }, [data, width, height, plotW, plotH, transform]);
+  }, [data, width, height, plotW, plotH, transform, densityStyle, cmap]);
 
   // Mouse position relative to the SVG (not to whatever element was hit).
   function local(e: React.MouseEvent) {

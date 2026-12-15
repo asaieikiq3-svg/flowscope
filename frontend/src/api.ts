@@ -91,7 +91,7 @@ export interface SessionInfo {
 }
 
 // Must match backend/main.py API_VERSION.
-export const API_VERSION = 47;
+export const API_VERSION = 48;
 
 export interface DensityData {
   kind: "density";
@@ -331,6 +331,8 @@ export const api = {
     show_count?: boolean;
     x_range?: [number, number];
     y_range?: [number, number];
+    density_style?: string;
+    cmap?: string;
   }): Promise<Blob> {
     const res = await fetch("/api/export", {
       method: "POST",
@@ -383,6 +385,13 @@ export interface GroupStatsRequest {
   control_value?: string;
   match_by?: string[];           // "origin" | "group" | "subgroup"
   exclude_controls?: boolean;
+  // Graph (exported figure)
+  chart?: "dot" | "bar" | "box" | "violin" | "line";
+  error_bar?: "sem" | "sd" | "ci95" | "none";
+  show_points?: boolean;
+  horizontal?: boolean;
+  value_range?: [number, number];
+  ref_line?: number;
   parametric: boolean;
   equal_var: boolean;
   sig?: "off" | "stars" | "p";

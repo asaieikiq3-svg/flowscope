@@ -10,6 +10,28 @@ import { ChannelPicker } from "./ChannelPicker";
 import { type Gate, nOverrides, resolveChain } from "./gates";
 import { colorAt, colorsFor, PaletteEditor, usePalette } from "./palette";
 import { GroupSelectorControls, useGroupSelection } from "./groupSelect";
+import { CHART_KINDS, type ChartKind, ERR_KINDS, type ErrKind, StatsChart } from "./statsChart";
+
+// Collapsible numbered section, so the many options stay readable.
+function Section({ n, title, summary, children, defaultOpen = true }: {
+  n: number; title: string; summary?: string; children: React.ReactNode; defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className={open ? "st-section open" : "st-section"}>
+      <button className="st-head" onClick={() => setOpen(!open)}>
+        <span className="st-n">{n}</span>
+        <span className="st-title">{title}</span>
+        {!open && summary && <span className="st-sum">{summary}</span>}
+        <span className="st-twisty">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && <div className="st-body">{children}</div>}
+    </div>
+  );
+}
+
+// Control level after normalisation (for the dashed reference line).
+const REF_LEVEL: Record<string, number> = { ratio: 1, percent: 100, diff: 0, log2: 0 };
 
 export type NormalizeMode = "none" | "ratio" | "percent" | "diff" | "log2";
 const NORMALIZE: { id: NormalizeMode; label: string }[] = [
@@ -75,6 +97,14 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
   const [ctrlValue, setCtrlValue] = useState("Control");
   const [matchBy, setMatchBy] = useState<string[]>(["origin", "group"]);
   const [excludeCtrl, setExcludeCtrl] = useState(true);
+  // Graph options (defaults = the original dot plot).
+  const [chartKind, setChartKind] = useState<ChartKind>("dot");
+  const [errKind, setErrKind] = useState<ErrKind>("sem");
+  const [showPts, setShowPts] = useState(true);
+  const [horizontal, setHorizontal] = useState(false);
+  const [range, setRange] = useState<[number, number] | null>(null);
+  const [refLine, setRefLine] = useState(true);
+  const [rangeOpen, setRangeOpen] = useState(false);
   const [sig, setSig] = useState<"off" | "stars" | "p">("stars");
   const [sigPairs, setSigPairs] = useState<"all" | "vs_first">("all");
   const [sigOnly, setSigOnly] = useState(false);
@@ -106,6 +136,12 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
     control_value: ctrlValue,
     match_by: matchBy.filter((m) => m !== ctrlField),
     exclude_controls: excludeCtrl,
+    chart: chartKind,
+    error_bar: errKind,
+    show_points: showPts,
+    horizontal,
+    value_range: range ?? undefined,
+    ref_line: norm !== "none" && refLine ? REF_LEVEL[norm] : undefined,
     colors: colorsFor(colors, groups.length),
     parametric,
     equal_var: equalVar,
@@ -166,9 +202,24 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
     saveBlob(new Blob([lines.join("\n")], { type: "text/csv" }), "flowscope_stats.csv");
   }
 
+  // Sort the compared groups by their mean value (from the current result).
+  function sortBy(dir: 1 | -1) {
+    if (!res) return;
+    const mean = new Map(res.summary.map((s) => [s.group, s.mean]));
+    const sorted = [...sel.categories].sort((a, b) => {
+      const ma = mean.get(a), mb = mean.get(b);
+      if (ma == null) return 1;
+      if (mb == null) return -1;
+      return dir * (ma - mb);
+    });
+    sel.setOrderList([...sorted, ...sel.allCategories.filter((c) => !sorted.includes(c))]);
+  }
+
   const cmp = res?.comparison;
+  const metricLabel = METRICS.find((m) => m.id === metric)?.label ?? metric;
   return (
     <div className="stats-panel">
+      <Section n={1} title="Population & value" summary={`${gate?.name ?? "All events"} · ${metricLabel}${needsChannel && channel ? ` · ${channel}` : ""}`}>
       <div className="stats-controls">
         <select value={gateId} onChange={(e) => setGateId(e.target.value)} title="Population (gate)">
           <option value="">All events</option>
@@ -185,16 +236,28 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
           <ChannelPicker sampleId="*" label="MFI channel" value={channel} onChange={setChannel} />
         )}
       </div>
+      </Section>
+
+      <Section n={2} title="Groups to compare" summary={groups.join(" · ") || "—"}>
 
       <GroupSelectorControls
         sel={sel}
         colorOf={(i) => colorAt(colors, i)}
         orderHint="Click to include / exclude, drag to reorder (the first one is the reference for 'vs first')"
       />
+      <div className="stats-controls">
+        <span className="muted">Sort by mean</span>
+        <button className="seg" disabled={!res} onClick={() => sortBy(-1)} title="Highest mean first">↓ high → low</button>
+        <button className="seg" disabled={!res} onClick={() => sortBy(1)} title="Lowest mean first">↑ low → high</button>
+      </div>
+      </Section>
 
-      <div className="stats-controls normalize-row">
+      <Section n={3} title="Normalize to Control" summary={norm === "none" ? "off" : `${NORMALIZE.find((x) => x.id === norm)?.label} · ${ctrlValue}`}
+        defaultOpen={false}>
+
+      <div className="stats-controls">
         <span className="muted" title="Divide (or subtract) each sample's value by its own Control, e.g. drug A / Control of the same day">
-          Normalize to Control
+          Method
         </span>
         <select value={norm} onChange={(e) => setNorm(e.target.value as NormalizeMode)}>
           {NORMALIZE.map((n) => <option key={n.id} value={n.id}>{n.label}</option>)}
@@ -232,6 +295,9 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
           </>
         )}
       </div>
+      </Section>
+
+      <Section n={4} title="Test" summary={`${parametric ? "Parametric" : "Non-parametric"}${cmp ? ` · ${cmp.test} p=${fmtP(cmp.p_value)}` : ""}`}>
 
       <div className="stats-controls">
         <div className="param-buttons">
@@ -244,6 +310,43 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
             equal variance
           </label>
         )}
+      </div>
+      </Section>
+
+      <Section n={5} title="Graph" summary={`${CHART_KINDS.find((c) => c.id === chartKind)?.label} · ${horizontal ? "horizontal" : "vertical"}`}>
+      <div className="stats-controls">
+        <span className="muted">Type</span>
+        <select value={chartKind} onChange={(e) => setChartKind(e.target.value as ChartKind)}>
+          {CHART_KINDS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+        </select>
+        {chartKind !== "box" && chartKind !== "violin" && (
+          <select value={errKind} onChange={(e) => setErrKind(e.target.value as ErrKind)} title="Error bar">
+            {ERR_KINDS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+          </select>
+        )}
+        {chartKind !== "dot" && (
+          <label className="export-check"><input type="checkbox" checked={showPts} onChange={(e) => setShowPts(e.target.checked)} /> show samples</label>
+        )}
+        <button className={horizontal ? "seg active" : "seg"} onClick={() => setHorizontal(!horizontal)} title="Swap the axes">
+          ⇄ {horizontal ? "horizontal" : "vertical"}
+        </button>
+        <button className={range ? "seg active" : "seg"} onClick={() => setRangeOpen(!rangeOpen)} title="Value axis range (or click the axis)">
+          ↕ axis {range ? `${range[0]} – ${range[1]}` : "auto"}
+        </button>
+        {norm !== "none" && (
+          <label className="export-check" title={`Dashed line at the Control level (${REF_LEVEL[norm]})`}>
+            <input type="checkbox" checked={refLine} onChange={(e) => setRefLine(e.target.checked)} /> Control line
+          </label>
+        )}
+      </div>
+      {rangeOpen && (
+        <AxisRangeEditor
+          range={range}
+          onApply={(r) => { setRange(r); setRangeOpen(false); }}
+          onClose={() => setRangeOpen(false)}
+        />
+      )}
+      <div className="stats-controls">
         <span className="muted">Significance bars</span>
         <select value={sig} onChange={(e) => setSig(e.target.value as "off" | "stars" | "p")}>
           <option value="off">off</option>
@@ -265,6 +368,7 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
       </div>
 
       <PaletteEditor colors={colors} onChange={setColors} labels={groups} />
+      </Section>
 
       {res && needsChannel && (res.channel_labels?.length ?? 0) > 1 && (
         <div className="banner error">
@@ -297,7 +401,16 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
       {res && (
         <div className={busy ? "stats-result stale" : "stats-result"}>
           <div className="stats-left">
-            <DotPlot res={res} sig={sig} colors={colors} />
+            <StatsChart
+              res={res}
+              sig={sig}
+              colors={colors}
+              opt={{
+                kind: chartKind, err: errKind, points: showPts, horizontal, range,
+                refLine: norm !== "none" && refLine ? REF_LEVEL[norm] : null,
+              }}
+              onValueAxisClick={() => setRangeOpen(true)}
+            />
           </div>
           <div className="stats-right">
             <div className="stats-test">
@@ -396,94 +509,34 @@ function saveBlob(blob: Blob, name: string) {
   URL.revokeObjectURL(url);
 }
 
-// Quick on-screen dot plot: points per sample + mean ± SEM per group.
-function DotPlot({ res, sig, colors }: { res: GroupStatsResult; sig: "off" | "stars" | "p"; colors: string[] }) {
-  const W = 340, H = 260, L = 60, R = 10, T = 12, B = 44;
-  const groups = res.summary.map((s) => s.group);
-  const pts = res.rows.filter((r) => r.value != null && isFinite(r.value) && groups.includes(r.group));
-  if (groups.length === 0 || pts.length === 0) return <p className="muted">No values.</p>;
-  const vals = pts.map((r) => r.value as number);
-  const brackets = sig === "off" ? [] : res.brackets ?? [];
-  let lo = Math.min(0, ...vals);
-  const dataHi = Math.max(...vals);
-  let hi = dataHi;
-  if (hi === lo) hi = lo + 1;
-  const bStep = (hi - lo) * 0.1;
-  hi += (hi - lo) * 0.08 + bStep * brackets.length;
-  lo = lo < 0 ? lo - (hi - lo) * 0.05 : lo;
-  const pw = W - L - R, ph = H - T - B;
-  const xOf = (i: number) => L + ((i + 0.5) / groups.length) * pw;
-  const yOf = (v: number) => T + (1 - (v - lo) / (hi - lo)) * ph;
-  const ticks = niceTicks(lo, hi);
-  // Deterministic jitter so points do not dance on every refresh.
-  const jitter = (s: string) => {
-    let h = 0;
-    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
-    return ((Math.abs(h) % 1000) / 1000 - 0.5) * Math.min(28, pw / groups.length / 3);
+// Min / max editor for the value axis ("auto" = fit the data).
+function AxisRangeEditor({
+  range,
+  onApply,
+  onClose,
+}: {
+  range: [number, number] | null;
+  onApply: (r: [number, number] | null) => void;
+  onClose: () => void;
+}) {
+  const [lo, setLo] = useState(range ? String(range[0]) : "");
+  const [hi, setHi] = useState(range ? String(range[1]) : "");
+  const [err, setErr] = useState("");
+  const apply = () => {
+    const a = parseFloat(lo), b = parseFloat(hi);
+    if (!isFinite(a) || !isFinite(b) || a === b) { setErr("Enter two different numbers"); return; }
+    onApply(a < b ? [a, b] : [b, a]);
   };
   return (
-    <svg width={W} height={H} className="dot-plot">
-      <rect x={L} y={T} width={pw} height={ph} fill="#0b0d12" stroke="#444a57" />
-      {ticks.map((t) => (
-        <g key={t}>
-          <line x1={L - 4} x2={L} y1={yOf(t)} y2={yOf(t)} stroke="#6b7280" />
-          <text x={L - 6} y={yOf(t)} textAnchor="end" dominantBaseline="middle" className="dp-tick">{fmtTick(t)}</text>
-        </g>
-      ))}
-      {groups.map((g, i) => {
-        const s = res.summary[i];
-        const c = colorAt(colors, i);
-        return (
-          <g key={g}>
-            {pts.filter((r) => r.group === g).map((r) => (
-              <circle key={r.sample_id} cx={xOf(i) + jitter(r.sample_id)} cy={yOf(r.value as number)} r={3.2} fill={c} opacity={0.85}>
-                <title>{`${r.name}: ${fmt(r.value)}`}</title>
-              </circle>
-            ))}
-            {s.mean != null && (
-              <>
-                <line x1={xOf(i) - 14} x2={xOf(i) + 14} y1={yOf(s.mean)} y2={yOf(s.mean)} stroke="white" strokeWidth={1.5} />
-                {s.sem != null && (
-                  <line x1={xOf(i)} x2={xOf(i)} y1={yOf(s.mean - s.sem)} y2={yOf(s.mean + s.sem)} stroke="white" strokeWidth={1} />
-                )}
-              </>
-            )}
-            <text x={xOf(i)} y={T + ph + 14} textAnchor="middle" className="dp-label">{g}</text>
-          </g>
-        );
-      })}
-      {brackets.map((b, level) => {
-        const i1 = groups.indexOf(b.a);
-        const i2 = groups.indexOf(b.b);
-        if (i1 < 0 || i2 < 0) return null;
-        const x1 = xOf(Math.min(i1, i2));
-        const x2 = xOf(Math.max(i1, i2));
-        const y = yOf(dataHi + bStep * (level + 0.6));
-        const tick = Math.max(3, (yOf(0) - yOf(bStep)) * 0.25);
-        const label = sig === "p" ? (b.p == null ? "p = n/a" : b.p < 1e-4 ? "p < 0.0001" : `p = ${b.p.toPrecision(2)}`) : stars(b.p);
-        const isSig = b.p != null && b.p < 0.05;
-        return (
-          <g key={`${b.a}|${b.b}`}>
-            <path d={`M ${x1} ${y + tick} V ${y} H ${x2} V ${y + tick}`} fill="none" stroke="#c7ccd6" strokeWidth={1} />
-            <text x={(x1 + x2) / 2} y={y - 2} textAnchor="middle" className={isSig ? "dp-sig" : "dp-ns"}>{label}</text>
-          </g>
-        );
-      })}
-      <text x={12} y={T + ph / 2} transform={`rotate(-90 12 ${T + ph / 2})`} textAnchor="middle" className="dp-label">
-        {res.metric_label}
-      </text>
-    </svg>
+    <div className="mgr-row axis-range-editor" onKeyDown={(e) => { if (e.key === "Enter") apply(); if (e.key === "Escape") onClose(); }}>
+      <span className="muted">Value axis</span>
+      <input className="small-input tiny" value={lo} placeholder="min" onChange={(e) => setLo(e.target.value)} autoFocus />
+      <span className="muted">–</span>
+      <input className="small-input tiny" value={hi} placeholder="max" onChange={(e) => setHi(e.target.value)} />
+      <button className="seg active" onClick={apply}>Apply</button>
+      <button className="link-btn" onClick={() => onApply(null)}>auto</button>
+      <button className="link-btn" onClick={onClose}>cancel</button>
+      {err && <span className="range-err">{err}</span>}
+    </div>
   );
 }
-
-function niceTicks(lo: number, hi: number): number[] {
-  const span = hi - lo;
-  const raw = span / 5;
-  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
-  const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? 10 * mag;
-  const out: number[] = [];
-  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toPrecision(10));
-  return out;
-}
-
-const fmtTick = (v: number) => (Math.abs(v) >= 1e4 ? v.toExponential(0) : String(+v.toPrecision(3)));
