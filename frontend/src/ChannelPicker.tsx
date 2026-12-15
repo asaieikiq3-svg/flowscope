@@ -16,20 +16,46 @@ export function ChannelPicker({
 }) {
   const [detectors, setDetectors] = useState<DetectorInfo[]>([]);
 
+  const [err, setErr] = useState("");
+
   useEffect(() => {
     let alive = true;
-    // "*" = union over all samples (stats / overlay across panels).
-    (sampleId === "*" ? api.allChannels() : api.channels(sampleId)).then((r) => {
-      if (alive) setDetectors(r.detectors);
-    }).catch(() => {});
+    setErr("");
+    // "*" = union over all samples (stats / overlay across panels). If that
+    // endpoint is unavailable, fall back to the first sample's channels.
+    const load = async () => {
+      if (sampleId !== "*") return api.channels(sampleId);
+      try {
+        return await api.allChannels();
+      } catch {
+        const list = await api.samples();
+        if (!list.length) throw new Error("no samples loaded");
+        return api.channels(list[0].id);
+      }
+    };
+    load()
+      .then((r) => { if (alive) setDetectors(r.detectors); })
+      .catch((e) => { if (alive) setErr((e as Error).message); });
     return () => {
       alive = false;
     };
   }, [sampleId]);
 
+  // No channel chosen yet: report the one the dropdown shows, so the caller
+  // never displays a channel that is not actually selected.
+  useEffect(() => {
+    if (value || detectors.length === 0) return;
+    const d = detectors.find((x) => !/^(FSC|SSC|time)/i.test(x.detector)) ?? detectors[0];
+    const p = d.params.includes("A") ? "A" : d.params[0] ?? "";
+    onChange(p ? `${d.detector}-${p}` : d.detector);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, detectors]);
+
+  if (err) return <span className="muted" title={err}>{label}: channels unavailable ({err})</span>;
   if (detectors.length === 0) return <span className="muted">{label}…</span>;
 
   const [curDet, curParam] = splitRaw(value, detectors);
+  // The value may be a channel this list does not have (e.g. other panel).
   const det = detectors.find((d) => d.detector === curDet) ?? detectors[0];
 
   return (

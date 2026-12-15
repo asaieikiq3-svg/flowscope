@@ -90,6 +90,9 @@ export interface SessionInfo {
   n_plots: number;
 }
 
+// Must match backend/main.py API_VERSION.
+export const API_VERSION = 43;
+
 export interface DensityData {
   kind: "density";
   x_edges: number[];
@@ -146,7 +149,7 @@ export interface PlotRequest {
 }
 
 export const api = {
-  async health(): Promise<{ status: string; samples: number }> {
+  async health(): Promise<{ status: string; samples: number; api_version?: number }> {
     return jsonOrThrow(await fetch("/api/health"));
   },
 
