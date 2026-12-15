@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { SampleMeta } from "./api";
 import type { PlotSpec } from "./PlotCard";
 import { type Gate, nOverrides, treeOrder } from "./gates";
+import { T } from "./i18n";
 
 // Gate list (tree order): rename, see where each gate is used, delete (with
 // the gates below it), and renumber "Gate N" names after deletions.
@@ -41,21 +42,21 @@ export function GateManager({
   return (
     <div className="gate-manager">
       <div className="mgr-row">
-        <b>Gates</b>
+        <b>{T("Gates")}</b>
         <span className="muted">{rows.length} gate(s) · shared by all samples</span>
         <span className="spacer" />
         <button className="seg" title='Rename "Gate N" gates to 1, 2, 3… in tree order' onClick={onRenumber}>
-          Renumber
+          {T("Renumber")}
         </button>
         {totalAdjusted > 0 && (
-          <button className="seg" title="Every gate back to its common range for all samples" onClick={onResetEverything}>
-            ↺ Reset all per-sample ranges
+          <button className="seg" title={T("Every gate back to its common range for all samples")} onClick={onResetEverything}>
+            {T("↺ Reset all per-sample ranges")}
           </button>
         )}
       </div>
       <table className="mgr-table">
         <thead>
-          <tr><th>Name</th><th>Shape</th><th>Channels</th><th>Drawn on</th><th>Parent of</th><th>Per-sample</th><th></th></tr>
+          <tr><th>{T("Name")}</th><th>{T("Shape")}</th><th>{T("Channels")}</th><th>{T("Drawn on")}</th><th>{T("Parent of")}</th><th>{T("Per-sample")}</th><th></th></tr>
         </thead>
         <tbody>
           {rows.map(({ gate: g, depth }) => {
@@ -73,13 +74,13 @@ export function GateManager({
                 <td className="muted">{users.length ? users.map((u) => `Plot ${plotNo(u.pid)}`).join(", ") : "—"}</td>
                 <td>
                   {nOverrides(g) === 0 ? (
-                    <span className="muted">common</span>
+                    <span className="muted">{T("common")}</span>
                   ) : (
                     <>
                       <button className="link-btn" onClick={() => setOpenId(openId === g.id ? null : g.id)}>
                         {nOverrides(g)} adjusted {openId === g.id ? "▾" : "▸"}
                       </button>{" "}
-                      <button className="link-btn" title="All samples back to the common range" onClick={() => onResetAll(g.id)}>↺ unify</button>
+                      <button className="link-btn" title={T("All samples back to the common range")} onClick={() => onResetAll(g.id)}>{T("↺ unify")}</button>
                       {openId === g.id && (
                         <ul className="override-list">
                           {Object.keys(g.overrides ?? {}).map((sid) => (
@@ -93,7 +94,7 @@ export function GateManager({
                     </>
                   )}
                 </td>
-                <td><button className="icon-btn danger" title="Delete this gate (and the gates below it)" onClick={() => onDelete(g.id)}>🗑</button></td>
+                <td><button className="icon-btn danger" title={T("Delete this gate (and the gates below it)")} onClick={() => onDelete(g.id)}>🗑</button></td>
               </tr>
             );
           })}

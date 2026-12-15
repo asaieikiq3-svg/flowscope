@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { GroupBy, SampleMeta } from "./api";
+import { T } from "./i18n";
 
 // Shared "what to compare" selection, used by Group stats and Overlay:
 //   Compare:  groups | subgroups | group / subgroup combinations
@@ -110,11 +111,11 @@ export function FilterChips({
   return (
     <span className="filter-chips">
       <span className="muted">{label}</span>
-      <button className="link-btn" title="Select all" onClick={onAll}>all</button>
-      <button className="link-btn" title="Deselect all" onClick={onNone}>none</button>
+      <button className="link-btn" title={T("Select all")} onClick={onAll}>{T("all")}</button>
+      <button className="link-btn" title={T("Deselect all")} onClick={onNone}>{T("none")}</button>
       <span className="group-chips">
         {names.map((n) => (
-          <button key={n} className={off.has(n) ? "chip off" : "chip"} title="Click to include / exclude" onClick={() => onToggle(n)}>
+          <button key={n} className={off.has(n) ? "chip off" : "chip"} title={T("Click to include / exclude")} onClick={() => onToggle(n)}>
             {n}
           </button>
         ))}
@@ -137,29 +138,29 @@ export function GroupSelectorControls({
   return (
     <>
       <div className="stats-controls">
-        <span className="muted">Compare</span>
-        <select value={sel.groupBy} onChange={(e) => sel.setGroupBy(e.target.value as GroupBy)} title="What to compare">
-          <option value="group">groups</option>
-          <option value="subgroup">subgroups</option>
-          <option value="group+subgroup">group / subgroup combinations</option>
+        <span className="muted">{T("Compare")}</span>
+        <select value={sel.groupBy} onChange={(e) => sel.setGroupBy(e.target.value as GroupBy)} title={T("What to compare")}>
+          <option value="group">{T("groups")}</option>
+          <option value="subgroup">{T("subgroups")}</option>
+          <option value="group+subgroup">{T("group / subgroup combinations")}</option>
         </select>
         {sel.groupBy !== "group" && (
-          <FilterChips label="within groups" names={sel.allGroupNames} off={sel.groupsOff}
+          <FilterChips label={T("within groups")} names={sel.allGroupNames} off={sel.groupsOff}
             onToggle={sel.toggleGroup} onAll={() => sel.setGroupsAll(true)} onNone={() => sel.setGroupsAll(false)} />
         )}
         {sel.groupBy !== "subgroup" && (
-          <FilterChips label="within subgroups" names={sel.allSubNames} off={sel.subsOff}
+          <FilterChips label={T("within subgroups")} names={sel.allSubNames} off={sel.subsOff}
             onToggle={sel.toggleSub} onAll={() => sel.setSubsAll(true)} onNone={() => sel.setSubsAll(false)} />
         )}
         {sel.allOrigins.length > 1 && (
-          <FilterChips label="within folders" names={sel.allOrigins} off={sel.originsOff}
+          <FilterChips label={T("within folders")} names={sel.allOrigins} off={sel.originsOff}
             onToggle={sel.toggleOrigin} onAll={() => sel.setOriginsAll(true)} onNone={() => sel.setOriginsAll(false)} />
         )}
       </div>
       <div className="stats-controls">
-        <span className="muted" title={orderHint}>Order</span>
-        <button className="link-btn" onClick={() => sel.setCategoriesAll(true)}>all</button>
-        <button className="link-btn" onClick={() => sel.setCategoriesAll(false)}>none</button>
+        <span className="muted" title={orderHint}>{T("Order")}</span>
+        <button className="link-btn" onClick={() => sel.setCategoriesAll(true)}>{T("all")}</button>
+        <button className="link-btn" onClick={() => sel.setCategoriesAll(false)}>{T("none")}</button>
         <div className="group-chips">
           {sel.allCategories.map((g) => {
             const i = sel.categories.indexOf(g);
@@ -181,7 +182,7 @@ export function GroupSelectorControls({
               </button>
             );
           })}
-          {sel.allCategories.length === 0 && <span className="muted">no samples match the filters</span>}
+          {sel.allCategories.length === 0 && <span className="muted">{T("no samples match the filters")}</span>}
         </div>
       </div>
     </>

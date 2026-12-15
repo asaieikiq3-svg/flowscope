@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type MarkerInfo, type SampleMeta } from "./api";
 import { matchesQuery } from "./SampleTree";
+import { T } from "./i18n";
 
 // "Manage samples" (port of the Streamlit Load tab): search + folder filter,
 // per-sample group/subgroup editing, bulk assignment to the checked samples,
@@ -14,27 +15,32 @@ export function SampleManager({
   onChanged: () => void;        // groups changed -> reload sample list
   onLabelsChanged: () => void;  // marker renamed -> refetch plot labels
 }) {
-  const [tab, setTab] = useState<"groups" | "auto" | "rename" | "markers">("groups");
+  const [tab, setTab] = useState<"groups" | "auto" | "rename" | "reps" | "markers">("groups");
   return (
     <div className="manager">
       <div className="param-buttons">
         <button className={tab === "groups" ? "seg active" : "seg"} onClick={() => setTab("groups")}>
-          Groups / subgroups
+          {T("Groups / subgroups")}
         </button>
         <button className={tab === "auto" ? "seg active" : "seg"} onClick={() => setTab("auto")}>
-          Auto from names
+          {T("Auto from names")}
         </button>
         <button className={tab === "rename" ? "seg active" : "seg"} onClick={() => setTab("rename")}>
-          Rename groups
+          {T("Rename groups")}
+        </button>
+        <button className={tab === "reps" ? "seg active" : "seg"} onClick={() => setTab("reps")}>
+          {T("Experiments (Rep)")}
         </button>
         <button className={tab === "markers" ? "seg active" : "seg"} onClick={() => setTab("markers")}>
-          Marker names
+          {T("Marker names")}
         </button>
       </div>
       {tab === "groups" ? (
         <GroupEditor samples={samples} onChanged={onChanged} />
       ) : tab === "auto" ? (
         <AutoAssign samples={samples} onChanged={onChanged} />
+      ) : tab === "reps" ? (
+        <RepEditor samples={samples} onChanged={onChanged} />
       ) : tab === "rename" ? (
         <GroupRenamer samples={samples} onChanged={onChanged} />
       ) : (
@@ -96,21 +102,21 @@ function GroupEditor({ samples, onChanged }: { samples: SampleMeta[]; onChanged:
   return (
     <div className="group-editor">
       <div className="mgr-row">
-        <input type="text" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <select value={origin} onChange={(e) => setOrigin(e.target.value)} title="Folder / .atx">
-          <option value="">All folders</option>
+        <input type="text" placeholder={T("Search")} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <select value={origin} onChange={(e) => setOrigin(e.target.value)} title={T("Folder / .atx")}>
+          <option value="">{T("All folders")}</option>
           {origins.map((o) => <option key={o} value={o}>{o}</option>)}
         </select>
         <span className="muted">{visible.length} / {samples.length} shown · {targets.length} checked</span>
       </div>
 
       <div className="mgr-row">
-        <input className="small-input" list="fs-groups" placeholder="Group" value={bulkGroup}
+        <input className="small-input" list="fs-groups" placeholder={T("Group")} value={bulkGroup}
           onChange={(e) => setBulkGroup(e.target.value)} />
-        <button className="seg" onClick={() => apply("group")}>Set group</button>
-        <input className="small-input" list="fs-subs" placeholder="Subgroup (empty = clear)" value={bulkSub}
+        <button className="seg" onClick={() => apply("group")}>{T("Set group")}</button>
+        <input className="small-input" list="fs-subs" placeholder={T("Subgroup (empty = clear)")} value={bulkSub}
           onChange={(e) => setBulkSub(e.target.value)} />
-        <button className="seg" onClick={() => apply("subgroup")}>Set subgroup</button>
+        <button className="seg" onClick={() => apply("subgroup")}>{T("Set subgroup")}</button>
         {msg && <span className="muted">{msg}</span>}
       </div>
       <datalist id="fs-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
@@ -120,8 +126,8 @@ function GroupEditor({ samples, onChanged }: { samples: SampleMeta[]; onChanged:
         <table className="mgr-table">
           <thead>
             <tr>
-              <th><input type="checkbox" checked={allChecked} onChange={toggleAll} title="Check all shown" /></th>
-              <th>Sample</th><th>Folder</th><th>Group</th><th>Subgroup</th><th>Events</th>
+              <th><input type="checkbox" checked={allChecked} onChange={toggleAll} title={T("Check all shown")} /></th>
+              <th>{T("Sample")}</th><th>{T("Folder")}</th><th>{T("Group")}</th><th>{T("Subgroup")}</th><th>{T("Events")}</th>
             </tr>
           </thead>
           <tbody>
@@ -199,8 +205,8 @@ function MarkerEditor({ samples, onChanged }: { samples: SampleMeta[]; onChanged
   return (
     <div className="marker-editor">
       <div className="mgr-row">
-        <select value={origin} onChange={(e) => setOrigin(e.target.value)} title="Which folder the names apply to">
-          <option value="">All folders</option>
+        <select value={origin} onChange={(e) => setOrigin(e.target.value)} title={T("Which folder the names apply to")}>
+          <option value="">{T("All folders")}</option>
           {origins.map((o) => <option key={o} value={o}>{o}</option>)}
         </select>
         <span className="muted">
@@ -210,7 +216,7 @@ function MarkerEditor({ samples, onChanged }: { samples: SampleMeta[]; onChanged
       </div>
       {err && <div className="banner error">Error: {err}</div>}
       <table className="mgr-table">
-        <thead><tr><th>Detector</th><th>Fluor</th><th>Marker</th><th>Shown as</th></tr></thead>
+        <thead><tr><th>{T("Detector")}</th><th>Fluor</th><th>{T("Marker")}</th><th>{T("Shown as")}</th></tr></thead>
         <tbody>
           {rows.map((r) => (
             <MarkerRow key={r.detector} r={r} onSave={(m) => save(r.detector, m)} />
@@ -274,11 +280,11 @@ function GroupRenamer({ samples, onChanged }: { samples: SampleMeta[]; onChanged
   return (
     <div className="group-renamer">
       <div className="mgr-row">
-        <select value={origin} onChange={(e) => setOrigin(e.target.value)} title="Scope">
-          <option value="">All folders</option>
+        <select value={origin} onChange={(e) => setOrigin(e.target.value)} title={T("Scope")}>
+          <option value="">{T("All folders")}</option>
           {origins.map((o) => <option key={o} value={o}>{o}</option>)}
         </select>
-        <span className="muted">Edit a name and press Enter. Renaming to an existing name merges the two.</span>
+        <span className="muted">{T("Edit a name and press Enter. Renaming to an existing name merges the two.")}</span>
       </div>
       {msg && <div className="muted">{msg}</div>}
       <BulkRename
@@ -290,12 +296,12 @@ function GroupRenamer({ samples, onChanged }: { samples: SampleMeta[]; onChanged
       <div className="rename-cols">
         {(["group", "subgroup"] as const).map((field) => (
           <table key={field} className="mgr-table">
-            <thead><tr><th>{field === "group" ? "Group" : "Subgroup"}</th><th>Samples</th></tr></thead>
+            <thead><tr><th>{field === "group" ? "Group" : "Subgroup"}</th><th>{T("Samples")}</th></tr></thead>
             <tbody>
               {count(field).map(([name, n]) => (
                 <RenameRow key={`${origin}|${name}`} name={name} n={n} onRename={(v) => rename(field, name, v)} />
               ))}
-              {count(field).length === 0 && <tr><td colSpan={2} className="muted">none</td></tr>}
+              {count(field).length === 0 && <tr><td colSpan={2} className="muted">{T("none")}</td></tr>}
             </tbody>
           </table>
         ))}
@@ -384,27 +390,27 @@ function BulkRename({
   return (
     <div className="bulk-rename">
       <div className="mgr-row">
-        <b>Bulk rename</b>
+        <b>{T("Bulk rename")}</b>
         <select value={field} onChange={(e) => setField(e.target.value as "group" | "subgroup")}>
-          <option value="group">groups</option>
-          <option value="subgroup">subgroups</option>
+          <option value="group">{T("groups")}</option>
+          <option value="subgroup">{T("subgroups")}</option>
         </select>
-        <input className="small-input" placeholder="Find" value={find} onChange={(e) => setFind(e.target.value)} />
+        <input className="small-input" placeholder={T("Find")} value={find} onChange={(e) => setFind(e.target.value)} />
         <span className="muted">→</span>
-        <input className="small-input" placeholder="Replace with" value={repl} onChange={(e) => setRepl(e.target.value)} />
+        <input className="small-input" placeholder={T("Replace with")} value={repl} onChange={(e) => setRepl(e.target.value)} />
         <label className="export-check" title="Regular expression, e.g. ^Sample_ or _(\d+)h$ → $1h">
-          <input type="checkbox" checked={regex} onChange={(e) => setRegex(e.target.checked)} /> regex
+          <input type="checkbox" checked={regex} onChange={(e) => setRegex(e.target.checked)} /> {T("regex")}
         </label>
         <label className="export-check">
-          <input type="checkbox" checked={caseSens} onChange={(e) => setCaseSens(e.target.checked)} /> match case
+          <input type="checkbox" checked={caseSens} onChange={(e) => setCaseSens(e.target.checked)} /> {T("match case")}
         </label>
       </div>
       <div className="mgr-row">
-        <input className="small-input" placeholder="Add prefix" value={prefix} onChange={(e) => setPrefix(e.target.value)} />
-        <input className="small-input" placeholder="Add suffix" value={suffix} onChange={(e) => setSuffix(e.target.value)} />
+        <input className="small-input" placeholder={T("Add prefix")} value={prefix} onChange={(e) => setPrefix(e.target.value)} />
+        <input className="small-input" placeholder={T("Add suffix")} value={suffix} onChange={(e) => setSuffix(e.target.value)} />
         {find && (
-          <label className="export-check" title="Prefix / suffix only on names that match Find">
-            <input type="checkbox" checked={onlyMatching} onChange={(e) => setOnlyMatching(e.target.checked)} /> only matching names
+          <label className="export-check" title={T("Prefix / suffix only on names that match Find")}>
+            <input type="checkbox" checked={onlyMatching} onChange={(e) => setOnlyMatching(e.target.checked)} /> {T("only matching names")}
           </label>
         )}
         <span className="spacer" />
@@ -413,12 +419,12 @@ function BulkRename({
         </button>
       </div>
       {patErr && <div className="range-err">Invalid pattern: {patErr}</div>}
-      {emptyGroup && <div className="range-err">A group name would become empty.</div>}
+      {emptyGroup && <div className="range-err">{T("A group name would become empty.")}</div>}
       {merged && preview.length > 0 && <div className="muted">Note: some names become identical and will be merged.</div>}
       {preview.length > 0 && (
         <div className="mgr-table-wrap bulk-preview">
           <table className="mgr-table">
-            <thead><tr><th>Before</th><th></th><th>After</th></tr></thead>
+            <thead><tr><th>{T("Before")}</th><th></th><th>{T("After")}</th></tr></thead>
             <tbody>
               {preview.map(([o, n]) => (
                 <tr key={o}><td>{o}</td><td className="muted">→</td><td><b>{n || "(none)"}</b></td></tr>
@@ -499,52 +505,52 @@ function AutoAssign({ samples, onChanged }: { samples: SampleMeta[]; onChanged: 
   return (
     <div className="auto-assign">
       <div className="mgr-row">
-        <span className="muted">Set</span>
+        <span className="muted">{T("Set")}</span>
         <select value={field} onChange={(e) => setField(e.target.value as "subgroup" | "group")}>
-          <option value="subgroup">subgroup</option>
-          <option value="group">group</option>
+          <option value="subgroup">{T("subgroup")}</option>
+          <option value="group">{T("group")}</option>
         </select>
-        <span className="muted">from the sample name by</span>
+        <span className="muted">{T("from the sample name by")}</span>
         <select value={method} onChange={(e) => setMethod(e.target.value as "token" | "regex" | "keywords")}>
-          <option value="token">splitting at a delimiter</option>
-          <option value="keywords">finding keywords</option>
-          <option value="regex">regular expression</option>
+          <option value="token">{T("splitting at a delimiter")}</option>
+          <option value="keywords">{T("finding keywords")}</option>
+          <option value="regex">{T("regular expression")}</option>
         </select>
-        <select value={origin} onChange={(e) => setOrigin(e.target.value)} title="Samples to change">
-          <option value="">All folders</option>
+        <select value={origin} onChange={(e) => setOrigin(e.target.value)} title={T("Samples to change")}>
+          <option value="">{T("All folders")}</option>
           {origins.map((o) => <option key={o} value={o}>{o}</option>)}
         </select>
-        <input type="text" className="small-input" placeholder="Filter samples" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input type="text" className="small-input" placeholder={T("Filter samples")} value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
       <div className="mgr-row">
         {method === "token" && (
           <>
-            <span className="muted">delimiter</span>
+            <span className="muted">{T("delimiter")}</span>
             <input className="small-input tiny" value={delim} onChange={(e) => setDelim(e.target.value)} />
-            <span className="muted">take part #</span>
+            <span className="muted">{T("take part #")}</span>
             <input className="small-input tiny" type="number" value={index} onChange={(e) => setIndex(Number(e.target.value) || 1)}
-              title="1 = first part; -1 = last part" />
-            <span className="muted">and join</span>
+              title={T("1 = first part; -1 = last part")} />
+            <span className="muted">{T("and join")}</span>
             <input className="small-input tiny" type="number" min={1} value={count} onChange={(e) => setCount(Math.max(1, Number(e.target.value) || 1))} />
-            <span className="muted">part(s)</span>
+            <span className="muted">{T("part(s)")}</span>
           </>
         )}
         {method === "keywords" && (
           <>
-            <span className="muted">keywords (comma-separated)</span>
+            <span className="muted">{T("keywords (comma-separated)")}</span>
             <input className="small-input wide" value={keywords} onChange={(e) => setKeywords(e.target.value)} />
           </>
         )}
         {method === "regex" && (
           <>
-            <span className="muted">pattern (group 1 = value)</span>
+            <span className="muted">{T("pattern (group 1 = value)")}</span>
             <input className="small-input wide" value={pattern} onChange={(e) => setPattern(e.target.value)} />
           </>
         )}
         {method !== "token" && (
-          <label className="export-check"><input type="checkbox" checked={caseSens} onChange={(e) => setCaseSens(e.target.checked)} /> match case</label>
+          <label className="export-check"><input type="checkbox" checked={caseSens} onChange={(e) => setCaseSens(e.target.checked)} /> {T("match case")}</label>
         )}
-        <label className="export-check"><input type="checkbox" checked={stripExt} onChange={(e) => setStripExt(e.target.checked)} /> ignore .fcs</label>
+        <label className="export-check"><input type="checkbox" checked={stripExt} onChange={(e) => setStripExt(e.target.checked)} /> {T("ignore .fcs")}</label>
         <span className="spacer" />
         <button className="seg active" disabled={changes.length === 0 || !!reErr} onClick={apply}>
           Apply to {changes.length} sample(s)
@@ -557,7 +563,7 @@ function AutoAssign({ samples, onChanged }: { samples: SampleMeta[]; onChanged: 
       </div>
       <div className="mgr-table-wrap bulk-preview">
         <table className="mgr-table">
-          <thead><tr><th>Sample</th><th>Folder</th><th>Current {field}</th><th></th><th>New</th></tr></thead>
+          <thead><tr><th>{T("Sample")}</th><th>{T("Folder")}</th><th>Current {field}</th><th></th><th>{T("New")}</th></tr></thead>
           <tbody>
             {preview.map(({ s, cur, v }) => (
               <tr key={s.id} className={v !== null && v !== cur ? "checked" : undefined}>
@@ -565,12 +571,89 @@ function AutoAssign({ samples, onChanged }: { samples: SampleMeta[]; onChanged: 
                 <td className="muted">{s.origin ?? "—"}</td>
                 <td className="muted">{cur || "—"}</td>
                 <td className="muted">→</td>
-                <td>{v === null ? <span className="muted">(no match)</span> : <b>{v}</b>}</td>
+                <td>{v === null ? <span className="muted">{T("(no match)")}</span> : <b>{v}</b>}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+
+// Which folders belong to the same experiment (Rep). Folders measured on the
+// same day (e.g. two panels, or split exports) get the same Rep label; Control
+// pairing, replicate averaging and the mixed model all use the Rep.
+function dateIn(name: string): string | null {
+  const m = name.match(/(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})/) ?? name.match(/(?<!\d)(\d{2})(\d{2})(\d{2})(?!\d)/);
+  if (!m) return null;
+  return m[1].length === 4 ? `${m[1]}-${m[2]}-${m[3]}` : `20${m[1]}-${m[2]}-${m[3]}`;
+}
+
+function RepEditor({ samples, onChanged }: { samples: SampleMeta[]; onChanged: () => void }) {
+  const [reps, setReps] = useState<Record<string, string>>({});
+  const [msg, setMsg] = useState("");
+  useEffect(() => { api.reps().then(setReps).catch((e) => setMsg(`Error: ${(e as Error).message}`)); }, [samples.length]);
+
+  const origins = Object.keys(reps);
+  const nOf = (o: string) => samples.filter((s) => (s.origin ?? "—") === o).length;
+  const labels = [...new Set(Object.values(reps))];
+
+  async function save(next: Record<string, string>) {
+    try {
+      setReps(await api.setReps(next));
+      setMsg("Saved.");
+      onChanged();
+    } catch (e) {
+      setMsg(`Error: ${(e as Error).message}`);
+    }
+  }
+
+  function byDate() {
+    const next: Record<string, string> = {};
+    let n = 0;
+    for (const o of origins) {
+      const d = dateIn(o);
+      if (d) { next[o] = d; n++; } else next[o] = reps[o];
+    }
+    setMsg(n ? `Found a date in ${n} folder name(s); press Save to apply.` : "No date found in the folder names.");
+    setReps(next);
+  }
+
+  return (
+    <div className="rep-editor">
+      <div className="mgr-row">
+        <span className="muted">
+          {T("Folders with the same Rep label are treated as one experiment (same day): Control pairing, replicate averaging and the mixed-model blocks use it.")}
+        </span>
+      </div>
+      <div className="mgr-row">
+        <button className="seg" onClick={byDate} title={T("Use the date in each folder name (e.g. 20260914) as its Rep")}>
+          {T("Rep = date in folder name")}
+        </button>
+        <button className="seg" onClick={() => setReps(Object.fromEntries(origins.map((o) => [o, o])))}>{T("one Rep per folder")}</button>
+        <span className="spacer" />
+        <button className="seg active" onClick={() => save(reps)}>{T("Save")}</button>
+        {msg && <span className="muted">{msg}</span>}
+      </div>
+      <datalist id="fs-reps">{labels.map((l) => <option key={l} value={l} />)}</datalist>
+      <table className="mgr-table">
+        <thead><tr><th>{T("Folder / .atx")}</th><th>{T("Samples")}</th><th>{T("Experiment (Rep)")}</th><th>{T("Folders in this Rep")}</th></tr></thead>
+        <tbody>
+          {origins.map((o) => (
+            <tr key={o}>
+              <td className="sample-name">{o}</td>
+              <td className="muted">{nOf(o)}</td>
+              <td>
+                <input className="group-edit wide-edit" list="fs-reps" value={reps[o] ?? ""}
+                  onChange={(e) => setReps({ ...reps, [o]: e.target.value })} />
+              </td>
+              <td className="muted">{origins.filter((x) => (reps[x] || x) === (reps[o] || o)).length}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

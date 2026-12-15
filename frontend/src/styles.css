@@ -585,3 +585,12 @@ button.seg.active.warn { background: #b7791f; border-color: #b7791f; }
 .sp-name { cursor: pointer; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-group { padding-left: 16px; }
 .sp-items { padding: 2px 0 4px 22px; }
+
+/* Settings menu */
+.settings-wrap { position: relative; display: inline-flex; }
+.settings-menu {
+  position: absolute; z-index: 50; top: 34px; right: 0; min-width: 260px; padding: 8px;
+  display: flex; flex-direction: column; gap: 6px; font-size: 12px;
+  background: #1a1d24; border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.5);
+}
+.wide-edit { width: 180px; }

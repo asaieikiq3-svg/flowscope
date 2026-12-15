@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { T } from "./i18n";
 
 // Prevents one component's render error from blanking the whole app. Shows the
 // error inline so we can see what went wrong instead of a white screen.
@@ -21,14 +22,14 @@ export class ErrorBoundary extends Component<
     if (this.state.error) {
       return (
         <div className="banner error" style={{ margin: 12 }}>
-          <b>Something went wrong rendering this view.</b>
+          <b>{T("Something went wrong rendering this view.")}</b>
           <div style={{ fontSize: 12, marginTop: 6 }}>{this.state.error.message}</div>
           <button
             className="seg"
             style={{ marginTop: 8 }}
             onClick={() => this.setState({ error: null })}
           >
-            Try again
+            {T("Try again")}
           </button>
         </div>
       );

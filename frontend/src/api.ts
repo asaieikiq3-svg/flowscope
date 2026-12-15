@@ -5,6 +5,7 @@ export interface SampleMeta {
   id: string;
   name: string;
   origin: string | null;
+  rep?: string | null;      // experiment (Rep); folders can share one
   group: string | null;
   subgroup: string | null;
   n_events: number;
@@ -91,7 +92,7 @@ export interface SessionInfo {
 }
 
 // Must match backend/main.py API_VERSION.
-export const API_VERSION = 49;
+export const API_VERSION = 50;
 
 export interface DensityData {
   kind: "density";
@@ -273,6 +274,14 @@ export const api = {
     return jsonOrThrow(await fetch("/api/channels"));
   },
 
+  async reps(): Promise<Record<string, string>> {
+    return jsonOrThrow(await fetch("/api/reps"));
+  },
+
+  async setReps(reps: Record<string, string>): Promise<Record<string, string>> {
+    return post("/api/reps", { reps });
+  },
+
   async assign(field: "group" | "subgroup", values: Record<string, string>): Promise<{ changed: number }> {
     return post("/api/samples/assign", { field, values });
   },
@@ -383,7 +392,8 @@ export interface GroupStatsRequest {
   normalize?: "none" | "ratio" | "percent" | "diff" | "log2";
   control_field?: "group" | "subgroup";
   control_value?: string;
-  match_by?: string[];           // "origin" | "group" | "subgroup"
+  match_by?: string[];           // "rep" | "group" | "subgroup"
+  average_replicates?: boolean;  // one value per (group, Rep)
   exclude_controls?: boolean;
   // Graph (exported figure)
   chart?: "dot" | "bar" | "box" | "violin" | "line";
@@ -393,7 +403,7 @@ export interface GroupStatsRequest {
   value_range?: [number, number];
   ref_line?: number;
   test_mode?: "independent" | "mixed";
-  block_by?: "origin" | "group" | "subgroup";
+  block_by?: "rep" | "group" | "subgroup";
   mixed_log?: boolean;
   point_size?: number;
   point_shape?: string;
@@ -442,6 +452,10 @@ export interface StatsRow {
   raw_value?: number | null;      // before Control normalisation
   control_value?: number | null;  // mean of the matched Control(s)
   control_names?: string[];
+  rep?: string | null;
+  n_avg?: number;                 // averaged unit: number of samples
+  names?: string[];
+  sample_ids?: string[];
 }
 
 export interface GroupStatsResult {
@@ -459,4 +473,6 @@ export interface GroupStatsResult {
   brackets: { a: string; b: string; p: number | null }[];
   channel_labels: string[];   // >1 = the MFI channel is a different marker in some samples
   n_no_control: number;       // samples left out: no matching Control
+  points?: StatsRow[] | null; // statistical units: one per (group, Rep) when averaging
+  n_averaged?: number;        // units that are the mean of several samples
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type SessionInfo } from "./api";
+import { T } from "./i18n";
 
 // Save / open / delete named sessions. A session stores the loaded folders and
 // files, groups / subgroups, marker names, plots and gates. "_autosave" is
@@ -54,17 +55,17 @@ export function SessionPanel({
   return (
     <div className="session-panel">
       <div className="fb-head">
-        <b>Sessions</b>
-        <button className="icon-btn" title="Close" onClick={onClose}>✕</button>
+        <b>{T("Sessions")}</b>
+        <button className="icon-btn" title={T("Close")} onClick={onClose}>✕</button>
       </div>
       <div className="mgr-row">
         <input type="text" className="small-input" value={name} onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") save(); }} />
-        <button onClick={save} disabled={busy}>💾 Save</button>
+        <button onClick={save} disabled={busy}>{T("💾 Save")}</button>
         {msg && <span className="muted">{msg}</span>}
       </div>
       <table className="mgr-table">
-        <thead><tr><th>Session</th><th>Saved</th><th>Samples</th><th>Plots</th><th>Gates</th><th></th></tr></thead>
+        <thead><tr><th>{T("Session")}</th><th>{T("Saved")}</th><th>{T("Samples")}</th><th>{T("Plots")}</th><th>{T("Gates")}</th><th></th></tr></thead>
         <tbody>
           {list.map((s) => (
             <tr key={s.name}>
@@ -72,13 +73,13 @@ export function SessionPanel({
               <td className="muted">{s.saved_at}</td>
               <td>{s.n_samples}</td><td>{s.n_plots}</td><td>{s.n_gates}</td>
               <td>
-                <button className="seg" disabled={busy} onClick={() => open(s.name)}>Open</button>
+                <button className="seg" disabled={busy} onClick={() => open(s.name)}>{T("Open")}</button>
                 {" "}
-                <button className="icon-btn danger" title="Delete" onClick={() => remove(s.name)}>🗑</button>
+                <button className="icon-btn danger" title={T("Delete")} onClick={() => remove(s.name)}>🗑</button>
               </td>
             </tr>
           ))}
-          {list.length === 0 && <tr><td colSpan={6} className="muted">No saved sessions yet.</td></tr>}
+          {list.length === 0 && <tr><td colSpan={6} className="muted">{T("No saved sessions yet.")}</td></tr>}
         </tbody>
       </table>
       <p className="muted">

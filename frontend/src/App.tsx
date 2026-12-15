@@ -6,6 +6,8 @@ import { SampleManager } from "./SampleManager";
 import { FolderBrowser } from "./FolderBrowser";
 import { collectDropped, uploadFile } from "./dropload";
 import { type PanelState, PlotPanel } from "./PlotPanel";
+import { getLang, type Lang, setLang, T } from "./i18n";
+import { appName, applyUltra, FUN_MODE_AVAILABLE, isUltra, NORMAL_NAME, setUltra, silly, ULTRA_NAME } from "./funMode"; // funMode
 
 // Layout: compact load bar on top, an optional "Manage samples" section
 // (groups / subgroups / markers), then a sample browser sidebar next to the
@@ -13,7 +15,6 @@ import { type PanelState, PlotPanel } from "./PlotPanel";
 export function App() {
   const [path, setPath] = useState("");
   const [samples, setSamples] = useState<SampleMeta[]>([]);
-  const [status, setStatus] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [backendOk, setBackendOk] = useState<boolean | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
@@ -21,6 +22,14 @@ export function App() {
   // n increments on every pick so re-clicking the same sample re-syncs plots.
   const [active, setActive] = useState<{ id: string; n: number } | null>(null);
   const [labelsRev, setLabelsRev] = useState(0);
+  // Language / app name: changing them re-renders the whole app.
+  const [, setUiRev] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  useEffect(() => { applyUltra(); document.documentElement.lang = getLang(); }, []); // funMode
+  // Status messages (joke mode adds an emoji).
+  const [statusRaw, setStatusRaw] = useState("");
+  const setStatus = (m: string) => setStatusRaw(silly(m)); // funMode: silly()
+  const status = statusRaw;
 
   // --- sessions -----------------------------------------------------------
   const [sessionOpen, setSessionOpen] = useState(false);
@@ -207,15 +216,15 @@ export function App() {
     <div className="app">
       {dropOver && (
         <div className="drop-overlay">
-          <div>Drop .fcs / .atx files or folders to load<br /><span className="muted">folders are read recursively; each folder becomes its own group</span></div>
+          <div>{T("Drop .fcs / .atx files or folders to load")}<br /><span className="muted">{T("folders are read recursively; each folder becomes its own group")}</span></div>
         </div>
       )}
       <header>
-        <h1>FlowScope</h1>
+        <h1 title={T("Settings")} onClick={() => setSettingsOpen(!settingsOpen)} style={{ cursor: "pointer" }}>{appName()}</h1>
         <div className="load-bar">
           <input
             type="text"
-            placeholder="Path, 📂 Browse, or drag & drop files / folders anywhere"
+            placeholder={T("Path, 📂 Browse, or drag & drop files / folders anywhere")}
             value={path}
             onChange={(e) => setPath(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && onLoad()}
@@ -227,25 +236,52 @@ export function App() {
             className={browseOpen ? "seg active" : "seg"}
             onClick={() => setBrowseOpen(!browseOpen)}
             disabled={backendOk === false}
-            title="Pick several folders and load them at once"
+            title={T("Pick several folders and load them at once")}
           >
-            📂 Browse…
+            {T("📂 Browse…")}
           </button>
           <button
             className={manageOpen ? "seg active" : "seg"}
             onClick={() => setManageOpen(!manageOpen)}
             disabled={samples.length === 0}
-            title="Groups, subgroups and marker names"
+            title={T("Groups, subgroups and marker names")}
           >
-            ⚙ Manage samples
+            {T("⚙ Manage samples")}
           </button>
+          <span className="settings-wrap">
+            <button className={settingsOpen ? "seg active" : "seg"} onClick={() => setSettingsOpen(!settingsOpen)} title={T("Settings")}>
+              ⚙
+            </button>
+            {settingsOpen && (
+              <div className="settings-menu">
+                <div className="mgr-row">
+                  <span className="muted">{T("Language")}</span>
+                  <select value={getLang()} onChange={(e) => { setLang(e.target.value as Lang); setUiRev((r) => r + 1); }}>
+                    <option value="en">English</option>
+                    <option value="ja">日本語</option>
+                  </select>
+                </div>
+                {FUN_MODE_AVAILABLE && ( /* funMode */
+                  <div className="mgr-row">
+                    <span className="muted">{T("App name")}</span>
+                    <select value={isUltra() ? ULTRA_NAME : NORMAL_NAME}
+                      onChange={(e) => { setUltra(e.target.value === ULTRA_NAME); setUiRev((r) => r + 1); }}>
+                      <option value={NORMAL_NAME}>{NORMAL_NAME}</option>
+                      <option value={ULTRA_NAME}>{ULTRA_NAME}</option>
+                    </select>
+                  </div>
+                )}
+                <button className="link-btn" onClick={() => setSettingsOpen(false)}>{T("Close")}</button>
+              </div>
+            )}
+          </span>
           <button
             className={sessionOpen ? "seg active" : "seg"}
             onClick={() => setSessionOpen(!sessionOpen)}
             disabled={backendOk === false}
-            title="Save / open the whole work (data, groups, plots, gates)"
+            title={T("Save / open the whole work (data, groups, plots, gates)")}
           >
-            💾 Session
+            {T("💾 Session")}
           </button>
         </div>
         <span className="muted">
@@ -256,7 +292,7 @@ export function App() {
 
       {backendOk === false && (
         <div className="banner error">
-          Backend not reachable. Is the Python API running on port 8000?
+          {T("Backend not reachable. Is the Python API running on port 8000?")}
         </div>
       )}
 
@@ -270,14 +306,14 @@ export function App() {
       {autoOffer && (
         <div className="banner info">
           Autosaved work found ({autoOffer.saved_at}, {autoOffer.n_samples} samples, {autoOffer.n_plots} plots, {autoOffer.n_gates} gates).{" "}
-          <button className="seg" onClick={() => openSession("_autosave")} disabled={loading}>Restore</button>{" "}
+          <button className="seg" onClick={() => openSession("_autosave")} disabled={loading}>{T("Restore")}</button>{" "}
           <button className="link-btn" onClick={() => {
             if (!window.confirm("Start fresh? The autosave will be overwritten by the new work (it is kept as 'autosave (previous run)' only if the API was restarted).")) return;
             setAutoOffer(null);
             blockedRef.current = false;
             scheduleAutosave();
-          }}>start fresh</button>
-          <span className="muted"> · autosave is paused until you choose</span>
+          }}>{T("start fresh")}</button>
+          <span className="muted"> {T("· autosave is paused until you choose")}</span>
         </div>
       )}
 

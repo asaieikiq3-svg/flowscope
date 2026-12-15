@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { GroupStatsResult, StatsRow } from "./api";
 import { colorAt } from "./palette";
+import { T as tr } from "./i18n";
 
 // On-screen group comparison chart. Chart types: dot (points + mean ± error,
 // the default), bar, box, violin, line. Vertical or horizontal; the value axis
@@ -137,8 +138,9 @@ export function StatsChart({
   const [tip, setTip] = useState<{ x: number; y: number; r: StatsRow } | null>(null);
   const st = opt.style;
   const groups = res.summary.map((s) => s.group);
-  const pts = res.rows.filter((r) => r.value != null && isFinite(r.value) && groups.includes(r.group));
-  if (groups.length === 0 || pts.length === 0) return <p className="muted">No values.</p>;
+  // Statistical units (averaged per Rep) when the backend provides them.
+  const pts = (res.points ?? res.rows).filter((r) => r.value != null && isFinite(r.value) && groups.includes(r.group));
+  if (groups.length === 0 || pts.length === 0) return <p className="muted">{tr("No values.")}</p>;
   const H = opt.horizontal;
   const W = H ? 380 : Math.max(300, 70 + groups.length * 48);
   const Ht = H ? Math.max(220, 50 + groups.length * 34) : 280;
@@ -219,7 +221,7 @@ export function StatsChart({
           x={H ? L : 18} y={H ? T + ph + 1 : T} width={H ? pw : L - 19} height={H ? 18 : ph}
           onClick={onValueAxisClick}
         >
-          <title>Click to set the axis range</title>
+          <title>{tr("Click to set the axis range")}</title>
         </rect>
       )}
 
@@ -290,7 +292,7 @@ export function StatsChart({
           const pc = st.pointColor === "group" ? (opt.kind === "dot" ? c : "#e6e8ec") : st.pointColor;
           pts.filter((r) => r.group === g).forEach((r) => {
             const [x, y] = P(i, r.value as number, jitter(r.sample_id));
-            const active = r.sample_id === activeId;
+            const active = !!activeId && (r.sample_id === activeId || !!r.sample_ids?.includes(activeId));
             parts.push(
               <g
                 key={r.sample_id}
@@ -356,10 +358,11 @@ export function StatsChart({
     {tip && (
       <div className="chart-tip" style={{ left: Math.min(tip.x + 10, W - 170), top: Math.max(0, tip.y - 70) }}>
         <b>{tip.r.name}</b>
-        <div>{tip.r.group} · {tip.r.origin ?? "—"}</div>
+        <div>{tip.r.group} · Rep {tip.r.rep ?? tip.r.origin ?? "—"}</div>
+        {(tip.r.n_avg ?? 1) > 1 && <div className="muted">mean of: {tip.r.names?.join(", ")}</div>}
         <div>value <b>{fmtV(tip.r.value)}</b>{tip.r.raw_value != null && <> (raw {fmtV(tip.r.raw_value)}, Control {fmtV(tip.r.control_value)})</>}</div>
         {tip.r.n_gate != null && <div className="muted">{tip.r.n_gate.toLocaleString()} events in gate</div>}
-        {onPointClick && <div className="muted">click to open in the plots</div>}
+        {onPointClick && <div className="muted">{tr("click to open in the plots")}</div>}
       </div>
     )}
     </div>

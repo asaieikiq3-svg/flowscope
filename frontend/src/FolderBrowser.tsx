@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type FsListing } from "./api";
+import { T } from "./i18n";
 
 // Folder picker for the local machine (served by the local Python API).
 // Navigate by clicking folder names, tick any number of folders (also across
@@ -62,17 +63,17 @@ export function FolderBrowser({
   return (
     <div className="folder-browser">
       <div className="fb-head">
-        <b>Load folders</b>
-        <button className="icon-btn" title="Close" onClick={onClose}>✕</button>
+        <b>{T("Load folders")}</b>
+        <button className="icon-btn" title={T("Close")} onClick={onClose}>✕</button>
       </div>
       <div className="mgr-row">
-        <button className="seg icon" title="Up" disabled={listing?.parent == null} onClick={() => open(listing?.parent ?? "")}>⬆</button>
-        <button className="seg icon" title="Drives / home" onClick={() => open("")}>🖴</button>
+        <button className="seg icon" title={T("Up")} disabled={listing?.parent == null} onClick={() => open(listing?.parent ?? "")}>⬆</button>
+        <button className="seg icon" title={T("Drives / home")} onClick={() => open("")}>🖴</button>
         <input
           type="text"
           className="fb-path"
           value={jump}
-          placeholder="Type a folder path and press Enter"
+          placeholder={T("Type a folder path and press Enter")}
           onChange={(e) => setJump(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") open(jump.trim()); }}
         />
@@ -83,18 +84,18 @@ export function FolderBrowser({
         {here && (
           <label className="fb-item fb-here">
             <input type="checkbox" checked={picked.includes(here)} onChange={() => toggle(here)} />
-            <span>This folder</span>
+            <span>{T("This folder")}</span>
             <span className="muted">({listing?.files.length ?? 0} files)</span>
           </label>
         )}
         {listing?.dirs.map((d) => (
           <div key={d.path} className="fb-item">
             {here && <input type="checkbox" checked={picked.includes(d.path)} onChange={() => toggle(d.path)} />}
-            <button className="link-btn fb-dir" onClick={() => open(d.path)} title="Open">📁 {d.name}</button>
+            <button className="link-btn fb-dir" onClick={() => open(d.path)} title={T("Open")}>📁 {d.name}</button>
             {d.n_files > 0 && <span className="fb-count">{d.n_files} files</span>}
           </div>
         ))}
-        {listing && listing.dirs.length === 0 && <p className="muted">No subfolders.</p>}
+        {listing && listing.dirs.length === 0 && <p className="muted">{T("No subfolders.")}</p>}
       </div>
 
       {picked.length > 0 && (
@@ -109,9 +110,9 @@ export function FolderBrowser({
       )}
 
       <div className="mgr-row fb-actions">
-        <label className="export-check" title="Also load every subfolder that contains .fcs/.atx (each becomes its own folder in the list)">
+        <label className="export-check" title={T("Also load every subfolder that contains .fcs/.atx (each becomes its own folder in the list)")}>
           <input type="checkbox" checked={recursive} onChange={(e) => setRecursive(e.target.checked)} />
-          include subfolders
+          {T("include subfolders")}
         </label>
         <span className="spacer" />
         <button onClick={load} disabled={busy || picked.length === 0}>

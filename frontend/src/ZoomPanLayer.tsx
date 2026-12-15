@@ -1,5 +1,6 @@
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
+import { T } from "./i18n";
 
 // Wraps a plot (canvas + optional gate SVG) and adds:
 // - mouse-wheel zoom around the cursor
@@ -156,7 +157,7 @@ export function ZoomPanLayer({
       {/* Tick-label hot spots: click to type the axis range. */}
       <button
         className="axis-hotspot axis-ticks"
-        title="Click to set the X range"
+        title={T("Click to set the X range")}
         style={{ left: PAD.left, top: PAD.top + INNER_H + 1, width: INNER_W, height: 17 }}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={() => onTickClick("x")}
@@ -164,7 +165,7 @@ export function ZoomPanLayer({
       {zoomY && (
         <button
           className="axis-hotspot axis-ticks"
-          title="Click to set the Y range"
+          title={T("Click to set the Y range")}
           style={{ left: 25, top: PAD.top, width: PAD.left - 26, height: INNER_H }}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={() => onTickClick("y")}
@@ -173,7 +174,7 @@ export function ZoomPanLayer({
       {/* Axis label hot spots (sit outside the plotting area). */}
       <button
         className="axis-hotspot axis-x"
-        title="Click to change the X channel"
+        title={T("Click to change the X channel")}
         style={{ left: PAD.left, top: PAD.top + INNER_H + 18, width: INNER_W, height: PLOT_H - (PAD.top + INNER_H + 18) }}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={() => onAxisClick("x")}
@@ -181,7 +182,7 @@ export function ZoomPanLayer({
       {zoomY && (
         <button
           className="axis-hotspot axis-y"
-          title="Click to change the Y channel"
+          title={T("Click to change the Y channel")}
           style={{ left: 0, top: PAD.top, width: 24, height: INNER_H }}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={() => onAxisClick("y")}

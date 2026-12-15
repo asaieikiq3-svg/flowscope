@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type DetectorInfo } from "./api";
+import { T } from "./i18n";
 
 // Two-step channel picker: detector dropdown (shows "marker (fluor)"), then
 // A/H/W as buttons. Returns the raw channel name (e.g. "VL1-A") via onChange.
@@ -71,7 +72,7 @@ export function ChannelPicker({
       >
         {detectors.map((d) => (
           <option key={d.detector} value={d.detector}>
-            {d.label}
+            {T(d.label)}
           </option>
         ))}
       </select>
