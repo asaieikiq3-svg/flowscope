@@ -36,6 +36,9 @@ from .store import STORE
 
 app = FastAPI(title="FlowScope API", version="0.1.0")
 
+# Bump together with frontend/src/api.ts API_VERSION when the API changes.
+API_VERSION = 43
+
 # Dev: allow the Vite dev server (and any localhost port) to call the API.
 app.add_middleware(
     CORSMiddleware,
@@ -177,7 +180,9 @@ class GateStatsResponse(BaseModel):
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "samples": len(STORE.samples)}
+    # api_version lets the frontend detect an API window that was not
+    # restarted after an update (old backend + new frontend = odd errors).
+    return {"status": "ok", "samples": len(STORE.samples), "api_version": API_VERSION}
 
 
 @app.post("/api/load", response_model=LoadResponse)

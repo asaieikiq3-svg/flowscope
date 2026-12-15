@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type SampleMeta, type SessionInfo } from "./api";
+import { api, API_VERSION, type SampleMeta, type SessionInfo } from "./api";
 import { SessionPanel } from "./SessionPanel";
 import { SampleTree } from "./SampleTree";
 import { SampleManager } from "./SampleManager";
@@ -24,6 +24,7 @@ export function App() {
 
   // --- sessions -----------------------------------------------------------
   const [sessionOpen, setSessionOpen] = useState(false);
+  const [apiOld, setApiOld] = useState<number | null>(null);
   const [restore, setRestore] = useState<{ state: PanelState; n: number } | null>(null);
   const [autoOffer, setAutoOffer] = useState<SessionInfo | null>(null);
   const panelRef = useRef<PanelState | null>(null);
@@ -112,6 +113,7 @@ export function App() {
       .health()
       .then((h) => {
         setBackendOk(true);
+        if ((h.api_version ?? 0) !== API_VERSION) setApiOld(h.api_version ?? 0);
         if (h.samples > 0) refresh();
         api.sessions().then((l) => {
           const a = l.find((s) => s.name === "_autosave");
@@ -255,6 +257,13 @@ export function App() {
       {backendOk === false && (
         <div className="banner error">
           Backend not reachable. Is the Python API running on port 8000?
+        </div>
+      )}
+
+      {apiOld !== null && (
+        <div className="banner error">
+          The Python API is an older version ({apiOld || "unknown"}, expected {API_VERSION}). Close the API window and
+          start <b>_run_api.bat</b> again, then reload this page (Ctrl+Shift+R). Some panels will fail until then.
         </div>
       )}
 

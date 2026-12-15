@@ -311,13 +311,13 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
 
       <PaletteEditor colors={colors} onChange={setColors} labels={groups} />
 
-      {res && needsChannel && res.channel_labels.length > 1 && (
+      {res && needsChannel && (res.channel_labels?.length ?? 0) > 1 && (
         <div className="banner error">
-          ⚠ {channel} carries different markers in different samples ({res.channel_labels.join(" / ")}) —
+          ⚠ {channel} carries different markers in different samples ({(res.channel_labels ?? []).join(" / ")}) —
           probably different antibody panels. Use "within folders" (or groups) to compare only samples with the same panel.
         </div>
       )}
-      {res && res.rows.some((r) => r.error) && (
+      {res && (res.rows ?? []).some((r) => r.error) && (
         <div className="banner info">
           {res.rows.filter((r) => r.error).length} sample(s) skipped (missing channels, e.g. another panel) — see per-sample values.
         </div>
