@@ -114,9 +114,13 @@ class Sample:
         Used by compensation/transform steps that produce a derived sample
         without mutating the original.
         """
+        # Keep float32 data float32 (half the memory of float64); FCS values
+        # are stored as 32-bit floats anyway, so nothing is lost.
+        data = np.asarray(data)
+        dtype = np.float32 if data.dtype == np.float32 else np.float64
         return Sample(
             name=self.name,
-            data=np.asarray(data, dtype=np.float64),
+            data=np.asarray(data, dtype=dtype),
             channels=list(self.channels),
             metadata=dict(self.metadata),
             source_path=self.source_path,

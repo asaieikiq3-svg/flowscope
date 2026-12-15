@@ -11,6 +11,8 @@ from __future__ import annotations
 import glob
 import os
 import threading
+
+import numpy as np
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -36,6 +38,7 @@ class Store:
     # session can replay exactly the same loads.
     load_ops: list[dict] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    _cache_lock: threading.Lock = field(default_factory=threading.Lock)
 
     @staticmethod
     def _load_key(sample: Sample, origin: str, ordinal: int) -> str:
@@ -210,6 +213,10 @@ class Store:
         return ids
 
     def _store(self, sample: Sample, origin: str, ordinal: int) -> str:
+        # float32 halves memory (59 samples x 7M events x ~40 channels is
+        # ~2.4 GB as float64). FCS stores 32-bit floats, so this is lossless.
+        if sample.data.dtype != np.float32:
+            sample.data = np.ascontiguousarray(sample.data, dtype=np.float32)
         if sample.source_folder is None:
             sample.source_folder = origin
         sample.origin = origin
@@ -280,13 +287,29 @@ class Store:
         s = self.samples.get(sid)
         if s is None or not compensate:
             return s
-        c = self._comp_cache.get(sid)
-        if c is None:
-            from flowscope.analysis.compensation import auto_compensate
+        with self._cache_lock:
+            c = self._comp_cache.pop(sid, None)
+            if c is not None:
+                self._comp_cache[sid] = c      # most recently used goes last
+                return c
+        from flowscope.analysis.compensation import auto_compensate
 
-            c = auto_compensate(s)
+        c = auto_compensate(s)
+        if c is s:
+            return s                            # no spillover: nothing to cache
+        with self._cache_lock:
             self._comp_cache[sid] = c
+            # Bounded cache: drop least recently used copies over the budget,
+            # so many / large samples can not exhaust memory (that crashed the API).
+            while len(self._comp_cache) > 1 and self.cache_bytes() > CACHE_BYTES:
+                self._comp_cache.pop(next(iter(self._comp_cache)))
         return c
+
+    def cache_bytes(self) -> int:
+        return sum(c.data.nbytes for c in self._comp_cache.values())
+
+    def data_bytes(self) -> int:
+        return sum(s.data.nbytes for s in self.samples.values())
 
     # -- queries ---------------------------------------------------------
 
@@ -343,6 +366,9 @@ class Store:
             return raw_name
         return f"{base}-{param}" if param else base
 
+
+# Memory budget for compensated copies (MB); override with FLOWSCOPE_CACHE_MB.
+CACHE_BYTES = int(os.environ.get("FLOWSCOPE_CACHE_MB", "1024")) * 1024 * 1024
 
 # Process-global store (single local user).
 STORE = Store()
