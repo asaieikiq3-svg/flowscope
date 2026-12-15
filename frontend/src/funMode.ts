@@ -36,6 +36,13 @@ export function applyUltra(): void {
 
 export const appName = () => (isUltra() ? ULTRA_NAME : NORMAL_NAME);
 
+// Title split into text and emoji: the rainbow (background-clip: text) must
+// not touch the emoji, otherwise they are painted as flat gradient blobs.
+export function appTitleParts(): { text: string; emoji: string } {
+  if (!isUltra()) return { text: NORMAL_NAME, emoji: "" };
+  return { text: "ウルトラAttune改", emoji: "😁👊💥" };
+}
+
 const SILLY = ["💥", "👊", "😁", "✨", "🔥", "💪", "🎉", "🚀"];
 
 // Status messages get a random emoji in joke mode (and are left alone otherwise).
