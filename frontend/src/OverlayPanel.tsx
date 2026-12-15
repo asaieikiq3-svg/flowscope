@@ -115,13 +115,6 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
   }
 
   const visibleSamples = samples.filter((s) => matchesQuery(s, query));
-  const byGroup = new Map<string, SampleMeta[]>();
-  for (const s of visibleSamples) {
-    // Folder / group sections: the same sample names repeat across days.
-    const g = `${s.origin ?? "—"} / ${s.group ?? "ungrouped"}`;
-    if (!byGroup.has(g)) byGroup.set(g, []);
-    byGroup.get(g)!.push(s);
-  }
   const colorOf = (i: number) => screenColor(colorAt(colors, i));
 
   return (
@@ -186,26 +179,10 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
         <GroupSelectorControls sel={sel} colorOf={colorOf} orderHint="Click to include / exclude a curve, drag to reorder" />
       )}
 
-      {mode === "samples" && <div className="overlay-pick">
-        {(
-          [...byGroup.entries()].map(([g, items]) => (
-            <div key={g} className="overlay-group">
-              <span className="group-name">{g}</span>
-              <span className="group-chips">
-                {items.map((s) => {
-                  const i = validPicked.indexOf(s.id);
-                  return (
-                    <button key={s.id} className={i >= 0 ? "chip" : "chip off"} title={s.subgroup ?? ""}
-                      style={i >= 0 ? { borderColor: colorOf(i) } : undefined} onClick={() => toggle(s.id)}>
-                      {i >= 0 && <span className="swatch" style={{ background: colorOf(i) }} />}{s.name}
-                    </button>
-                  );
-                })}
-              </span>
-            </div>
-          ))
-        )}
-      </div>}
+      {mode === "samples" && (
+        <SamplePicker samples={visibleSamples} expandAll={!!query} picked={validPicked} colorOf={colorOf} onToggle={toggle}
+          onSet={(ids, on) => setPicked((prev) => on ? [...prev, ...ids.filter((x) => !prev.includes(x))] : prev.filter((x) => !ids.includes(x)))} />
+      )}
 
       {err && <div className="banner error">Error: {err}</div>}
       {!channel && <p className="muted">Pick a channel.</p>}
@@ -311,4 +288,85 @@ function OverlayCanvas({ res, transform, offset, fill, colorOf }: {
     ctx.restore();
   }, [res, transform, offset, fill, colorOf]);
   return <canvas ref={ref} className="plot-canvas" />;
+}
+
+// Folder ▸ group ▸ samples, each level collapsible, with all / none per group.
+function SamplePicker({
+  samples,
+  picked,
+  colorOf,
+  onToggle,
+  onSet,
+  expandAll = false,
+}: {
+  expandAll?: boolean;          // searching: show every match
+  samples: SampleMeta[];
+  picked: string[];
+  colorOf: (i: number) => string;
+  onToggle: (id: string) => void;
+  onSet: (ids: string[], on: boolean) => void;
+}) {
+  const tree = new Map<string, Map<string, SampleMeta[]>>();
+  for (const s of samples) {
+    const o = s.origin ?? "—";
+    const g = s.group ?? "ungrouped";
+    if (!tree.has(o)) tree.set(o, new Map());
+    const m = tree.get(o)!;
+    if (!m.has(g)) m.set(g, []);
+    m.get(g)!.push(s);
+  }
+  const [open, setOpen] = useState<Set<string>>(() => new Set(tree.size === 1 ? [...tree.keys()] : []));
+  const toggleOpen = (k: string) => setOpen((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const count = (list: SampleMeta[]) => list.filter((s) => picked.includes(s.id)).length;
+
+  return (
+    <div className="sample-picker">
+      {[...tree.entries()].map(([o, groups]) => {
+        const all = [...groups.values()].flat();
+        const n = count(all);
+        const oOpen = expandAll || open.has(o);
+        return (
+          <div key={o} className="sp-folder">
+            <div className="sp-row">
+              <button className="sp-twisty" onClick={() => toggleOpen(o)}>{oOpen ? "▾" : "▸"}</button>
+              <span className="sp-name" onClick={() => toggleOpen(o)}>📁 {o}</span>
+              <span className="muted">{n ? `${n} / ` : ""}{all.length}</span>
+              <button className="link-btn" onClick={() => onSet(all.map((s) => s.id), true)}>all</button>
+              <button className="link-btn" onClick={() => onSet(all.map((s) => s.id), false)}>none</button>
+            </div>
+            {oOpen && [...groups.entries()].map(([g, items]) => {
+              const k = `${o}|${g}`;
+              const gOpen = expandAll || open.has(k);
+              const gn = count(items);
+              return (
+                <div key={k} className="sp-group">
+                  <div className="sp-row">
+                    <button className="sp-twisty" onClick={() => toggleOpen(k)}>{gOpen ? "▾" : "▸"}</button>
+                    <span className="sp-name group-name" onClick={() => toggleOpen(k)}>{g}</span>
+                    <span className="muted">{gn ? `${gn} / ` : ""}{items.length}</span>
+                    <button className="link-btn" onClick={() => onSet(items.map((s) => s.id), true)}>all</button>
+                    <button className="link-btn" onClick={() => onSet(items.map((s) => s.id), false)}>none</button>
+                  </div>
+                  {gOpen && (
+                    <div className="group-chips sp-items">
+                      {items.map((s) => {
+                        const i = picked.indexOf(s.id);
+                        return (
+                          <button key={s.id} className={i >= 0 ? "chip" : "chip off"} title={`${s.name} · ${s.subgroup ?? "—"}`}
+                            style={i >= 0 ? { borderColor: colorOf(i) } : undefined} onClick={() => onToggle(s.id)}>
+                            {i >= 0 && <span className="swatch" style={{ background: colorOf(i) }} />}{s.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+      {samples.length === 0 && <p className="muted">No sample matches the search.</p>}
+    </div>
+  );
 }

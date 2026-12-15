@@ -27,7 +27,9 @@ export function PlotPanel({
   rev = 0,
   restore,
   onState,
+  onPickSample,
 }: {
+  onPickSample?: (sampleId: string) => void;   // show this sample in all plots
   samples: SampleMeta[];
   activeSample: { id: string; n: number } | null;   // n changes on every pick
   rev?: number;
@@ -381,7 +383,7 @@ export function PlotPanel({
       {statsOpen && (
         <div className="stats-box">
           <ErrorBoundary>
-            <StatsPanel samples={samples} gates={gates} />
+            <StatsPanel samples={samples} gates={gates} onPickSample={onPickSample} activeId={activeSample?.id ?? null} />
           </ErrorBoundary>
         </div>
       )}

@@ -91,7 +91,7 @@ export interface SessionInfo {
 }
 
 // Must match backend/main.py API_VERSION.
-export const API_VERSION = 48;
+export const API_VERSION = 49;
 
 export interface DensityData {
   kind: "density";
@@ -392,6 +392,18 @@ export interface GroupStatsRequest {
   horizontal?: boolean;
   value_range?: [number, number];
   ref_line?: number;
+  test_mode?: "independent" | "mixed";
+  block_by?: "origin" | "group" | "subgroup";
+  mixed_log?: boolean;
+  point_size?: number;
+  point_shape?: string;
+  point_fill?: string;
+  point_color?: string;
+  point_alpha?: number;
+  mean_marker?: string;
+  mean_size?: number;
+  mean_shape?: string;
+  mean_color?: string;
   parametric: boolean;
   equal_var: boolean;
   sig?: "off" | "stars" | "p";
@@ -440,7 +452,8 @@ export interface GroupStatsResult {
     statistic: number | null;
     p_value: number | null;
     normality: Record<string, number | null>;
-    posthoc: null | { method: string; pairs: { a: string; b: string; p: number | null }[] };
+    posthoc: null | { method: string; pairs: { a: string; b: string; p: number | null; estimate?: number | null }[] };
+    n_blocks?: number;
   };
   metric_label: string;
   brackets: { a: string; b: string; p: number | null }[];

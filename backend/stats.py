@@ -249,8 +249,16 @@ def err_half(v: np.ndarray, kind: str) -> float:
 def stats_figure(data: dict, ylabel: str, chart: str = "dot", error_bar: str = "sem",
                  show_points: bool = True, horizontal: bool = False,
                  value_range=None, ref_line=None, colors=None,
-                 brackets=None, sig: str = "stars"):
-    """Nature-style group figure: dot / bar / box / violin / line."""
+                 brackets=None, sig: str = "stars", style: Optional[dict] = None):
+    """Nature-style group figure: dot / bar / box / violin / line.
+
+    ``style``: point_size / point_shape / point_fill / point_color /
+    point_alpha / mean_marker / mean_size / mean_shape / mean_color, as on screen.
+    """
+    stl = {"point_size": 3.0, "point_shape": "circle", "point_fill": "filled", "point_color": "group",
+           "point_alpha": 0.8, "mean_marker": "line", "mean_size": 4.0, "mean_shape": "circle",
+           "mean_color": "auto", **(style or {})}
+    mk = {"circle": "o", "square": "s", "triangle": "^", "diamond": "D"}
     from flowscope.plotting.figures import WONG_PALETTE, _new_fig
 
     groups = list(data.keys())
@@ -295,18 +303,29 @@ def stats_figure(data: dict, ylabel: str, chart: str = "dot", error_bar: str = "
                 b.set_alpha(0.45)
                 b.set_linewidth(0.5)
             plot([i], [means[i]], marker="o", markersize=2.5, color="black", linestyle="none")
+        mean_col = {"auto": "black", "group": col}.get(stl["mean_color"], stl["mean_color"])
         if (chart == "dot" or show_points) and v.size:
             jit = rng.uniform(-0.12, 0.12, size=v.size)
-            scatter(i + jit, v, s=8, c=col if chart == "dot" else "#333333", linewidths=0, alpha=0.8, zorder=3)
+            pc = (col if chart == "dot" else "#333333") if stl["point_color"] == "group" else stl["point_color"]
+            size = 0.9 * float(stl["point_size"]) ** 2
+            if stl["point_fill"] == "hollow":
+                scatter(i + jit, v, s=size, marker=mk.get(stl["point_shape"], "o"), facecolors="none",
+                        edgecolors=pc, linewidths=0.5, alpha=float(stl["point_alpha"]), zorder=3)
+            else:
+                scatter(i + jit, v, s=size, marker=mk.get(stl["point_shape"], "o"), c=pc, linewidths=0,
+                        alpha=float(stl["point_alpha"]), zorder=3)
         if chart in ("dot", "bar", "line") and v.size:
             e = err_half(v, error_bar)
-            if chart != "bar":
-                plot([i - 0.2, i + 0.2], [means[i]] * 2, color="black", linewidth=1.0, zorder=4)
+            if chart != "bar" and stl["mean_marker"] in ("line", "both"):
+                plot([i - 0.2, i + 0.2], [means[i]] * 2, color=mean_col, linewidth=1.0, zorder=4)
+            if stl["mean_marker"] in ("dot", "both"):
+                scatter([i], [means[i]], s=1.5 * float(stl["mean_size"]) ** 2, marker=mk.get(stl["mean_shape"], "o"),
+                        c=mean_col, edgecolors="white", linewidths=0.4, zorder=5)
             if e > 0:
                 if horizontal:
-                    ax.errorbar(means[i], i, xerr=e, color="black", capsize=2, linewidth=0.75, zorder=4)
+                    ax.errorbar(means[i], i, xerr=e, color=mean_col, capsize=2, linewidth=0.75, zorder=4)
                 else:
-                    ax.errorbar(i, means[i], yerr=e, color="black", capsize=2, linewidth=0.75, zorder=4)
+                    ax.errorbar(i, means[i], yerr=e, color=mean_col, capsize=2, linewidth=0.75, zorder=4)
     if chart == "line":
         plot(pos, means, color="black", linewidth=0.75, zorder=4)
 
@@ -357,3 +376,107 @@ def stats_figure(data: dict, ylabel: str, chart: str = "dot", error_bar: str = "
         lim(lo, max(cur[1], top))
     fig.tight_layout()
     return fig
+
+
+# --------------------------------------------------------------------------
+# Linear mixed model: group as fixed effect, block (e.g. experiment day /
+# folder) as random intercept. Removes day-to-day shifts (e.g. Control drift
+# between replicate experiments) without dividing by the Control, and uses
+# every sample (unbalanced designs and missing groups on some days are fine).
+# --------------------------------------------------------------------------
+
+def _holm(ps: list[float]) -> list[float]:
+    order = sorted(range(len(ps)), key=lambda i: ps[i])
+    out = [1.0] * len(ps)
+    run = 0.0
+    m = len(ps)
+    for rank, i in enumerate(order):
+        run = max(run, min(1.0, (m - rank) * ps[i]))
+        out[i] = run
+    return out
+
+
+def mixed_model(values: dict[str, list[float]], blocks: dict[str, list[str]], order: list[str],
+                log: bool, pairs_mode: str = "all") -> dict:
+    """value ~ group + (1 | block). Returns a 'comparison' dict like compare().
+
+    Omnibus: likelihood-ratio test (ML fits) of the group effect. Pairwise:
+    Wald z-tests of the fixed-effect contrasts (REML fit), Holm-adjusted.
+    With ``log`` the model is fitted on log(value), so estimates are fold
+    changes (exp of the difference) — the natural scale for MFI.
+    """
+    import warnings
+
+    import pandas as pd
+    import statsmodels.formula.api as smf
+    from scipy import stats as st
+
+    groups = [g for g in order if values.get(g)]
+    rows = []
+    for gi, g in enumerate(groups):
+        for v, b in zip(values[g], blocks[g]):
+            if v is None or not math.isfinite(v):
+                continue
+            if log:
+                if v <= 0:
+                    continue
+                v = math.log(v)
+            rows.append({"y": v, "g": f"g{gi}", "block": str(b)})
+    df = pd.DataFrame(rows)
+    if df.empty or df["g"].nunique() < 2:
+        raise ValueError("need at least two groups with values")
+    if df["block"].nunique() < 2:
+        raise ValueError("the mixed model needs at least two blocks (e.g. two experiment days)")
+    formula = "y ~ C(g, Treatment(reference='g0'))"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        full_ml = smf.mixedlm(formula, df, groups=df["block"]).fit(reml=False)
+        null_ml = smf.mixedlm("y ~ 1", df, groups=df["block"]).fit(reml=False)
+        fit = smf.mixedlm(formula, df, groups=df["block"]).fit(reml=True)
+    k = df["g"].nunique()
+    lr = max(0.0, 2.0 * (full_ml.llf - null_ml.llf))
+    p_omni = float(st.chi2.sf(lr, k - 1))
+
+    fe = fit.fe_params
+    cov = fit.cov_params().loc[fe.index, fe.index].to_numpy()
+    names = list(fe.index)
+
+    def vec(gi: int) -> np.ndarray:
+        v = np.zeros(len(names))
+        v[0] = 1.0
+        if gi > 0:
+            key = f"C(g, Treatment(reference='g0'))[T.g{gi}]"
+            if key in names:
+                v[names.index(key)] = 1.0
+        return v
+
+    present = {int(x[1:]) for x in df["g"].unique()}
+    pairs = []
+    idx = [i for i in range(len(groups)) if i in present]
+    for a_i in range(len(idx)):
+        for b_i in range(a_i + 1, len(idx)):
+            a, b = idx[a_i], idx[b_i]
+            if pairs_mode == "vs_first" and a != idx[0]:
+                continue
+            L = vec(b) - vec(a)
+            est = float(L @ fe.to_numpy())
+            se = float(math.sqrt(max(0.0, L @ cov @ L)))
+            p = float(2 * st.norm.sf(abs(est / se))) if se > 0 else float("nan")
+            pairs.append({"a": groups[a], "b": groups[b], "p_raw": p,
+                          "estimate": _f(math.exp(est) if log else est)})
+    adj = _holm([p["p_raw"] if math.isfinite(p["p_raw"]) else 1.0 for p in pairs])
+    for p, q in zip(pairs, adj):
+        p["p"] = _f(q)
+    return {
+        "test": f"Linear mixed model ({'log ' if log else ''}value ~ group + (1|block), LRT)",
+        "statistic": _f(lr),
+        "p_value": _f(p_omni),
+        "normality": {},
+        "posthoc": {
+            "method": ("Wald z contrasts, Holm-adjusted; estimate = "
+                       + ("fold change B/A" if log else "difference B−A")),
+            "pairs": pairs,
+        },
+        "n_blocks": int(df["block"].nunique()),
+        "block_var": _f(float(fit.cov_re.iloc[0, 0])) if fit.cov_re.size else None,
+    }

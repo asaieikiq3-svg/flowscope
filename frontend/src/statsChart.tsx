@@ -1,4 +1,5 @@
-import type { GroupStatsResult } from "./api";
+import { useState } from "react";
+import type { GroupStatsResult, StatsRow } from "./api";
 import { colorAt } from "./palette";
 
 // On-screen group comparison chart. Chart types: dot (points + mean ± error,
@@ -30,6 +31,35 @@ export interface ChartOptions {
   horizontal: boolean;          // categories on the y axis
   range: [number, number] | null;
   refLine: number | null;       // dashed line at this value
+  style: MarkerStyle;
+}
+
+export type Shape = "circle" | "square" | "triangle" | "diamond";
+export const SHAPES: Shape[] = ["circle", "square", "triangle", "diamond"];
+export interface MarkerStyle {
+  pointSize: number;            // radius in px (figure: scaled to points)
+  pointShape: Shape;
+  pointFill: "filled" | "hollow";
+  pointColor: string;           // "group" or a colour
+  pointAlpha: number;           // 0..1
+  meanMarker: "line" | "dot" | "both" | "none";
+  meanSize: number;
+  meanShape: Shape;
+  meanColor: string;            // "auto" (white on screen, black in figure), "group" or a colour
+}
+export const DEFAULT_STYLE: MarkerStyle = {
+  pointSize: 3, pointShape: "circle", pointFill: "filled", pointColor: "group", pointAlpha: 0.85,
+  meanMarker: "line", meanSize: 4, meanShape: "circle", meanColor: "auto",
+};
+
+export function Marker({ x, y, r, shape, fill, stroke, opacity = 1, strokeWidth = 1 }: {
+  x: number; y: number; r: number; shape: Shape; fill: string; stroke: string; opacity?: number; strokeWidth?: number;
+}) {
+  const common = { fill, stroke, opacity, strokeWidth };
+  if (shape === "square") return <rect x={x - r} y={y - r} width={2 * r} height={2 * r} {...common} />;
+  if (shape === "triangle") return <path d={`M ${x} ${y - r * 1.15} L ${x + r} ${y + r * 0.75} L ${x - r} ${y + r * 0.75} Z`} {...common} />;
+  if (shape === "diamond") return <path d={`M ${x} ${y - r * 1.2} L ${x + r} ${y} L ${x} ${y + r * 1.2} L ${x - r} ${y} Z`} {...common} />;
+  return <circle cx={x} cy={y} r={r} {...common} />;
 }
 
 // Two-sided 95% t quantiles for df 1..30 (beyond: 1.96).
@@ -93,13 +123,19 @@ export function StatsChart({
   colors,
   opt,
   onValueAxisClick,
+  onPointClick,
+  activeId,
 }: {
   res: GroupStatsResult;
   sig: "off" | "stars" | "p";
   colors: string[];
   opt: ChartOptions;
   onValueAxisClick?: () => void;
+  onPointClick?: (sampleId: string) => void;   // open that sample in the plots
+  activeId?: string | null;                     // sample shown in the plots (ringed)
 }) {
+  const [tip, setTip] = useState<{ x: number; y: number; r: StatsRow } | null>(null);
+  const st = opt.style;
   const groups = res.summary.map((s) => s.group);
   const pts = res.rows.filter((r) => r.value != null && isFinite(r.value) && groups.includes(r.group));
   if (groups.length === 0 || pts.length === 0) return <p className="muted">No values.</p>;
@@ -156,7 +192,10 @@ export function StatsChart({
   const ticks = niceTicks(lo, hi);
   const showPoints = opt.kind === "dot" || opt.points;
 
+  const fmtV = (v: number | null | undefined) =>
+    v == null || !isFinite(v) ? "—" : Math.abs(v) >= 1e4 ? v.toExponential(2) : +v.toPrecision(4);
   return (
+    <div className="chart-wrap" style={{ width: W, height: Ht }}>
     <svg width={W} height={Ht} className="dot-plot">
       <rect x={L} y={T} width={pw} height={ph} fill="#0b0d12" stroke="#444a57" />
       {/* value axis ticks (click to set the range) */}
@@ -238,22 +277,41 @@ export function StatsChart({
             <path key="vio" d={`M ${side(1).join(" L ")} L ${side(-1).reverse().join(" L ")} Z`} fill={c} fillOpacity={0.35} stroke={c} />
           );
         }
+        const meanCol = st.meanColor === "auto" ? "white" : st.meanColor === "group" ? c : st.meanColor;
+        if (m != null && opt.kind !== "box" && opt.kind !== "violin") {
+          if (opt.kind !== "bar" && (st.meanMarker === "line" || st.meanMarker === "both"))
+            parts.push(<path key="mean" d={seg(i, m, -half * 0.8, m, half * 0.8)} stroke={meanCol} strokeWidth={1.5} />);
+          if (e > 0) parts.push(
+            <path key="err" d={`${seg(i, m - e, 0, m + e, 0)} ${seg(i, m + e, -4, m + e, 4)} ${seg(i, m - e, -4, m - e, 4)}`}
+              stroke={meanCol} strokeWidth={1} />
+          );
+        }
         if (showPoints) {
+          const pc = st.pointColor === "group" ? (opt.kind === "dot" ? c : "#e6e8ec") : st.pointColor;
           pts.filter((r) => r.group === g).forEach((r) => {
             const [x, y] = P(i, r.value as number, jitter(r.sample_id));
+            const active = r.sample_id === activeId;
             parts.push(
-              <circle key={r.sample_id} cx={x} cy={y} r={3} fill={opt.kind === "dot" ? c : "#e6e8ec"} opacity={0.85}>
-                <title>{`${r.name}: ${r.value}`}</title>
-              </circle>
+              <g
+                key={r.sample_id}
+                className="dp-point"
+                onMouseEnter={() => setTip({ x, y, r })}
+                onMouseLeave={() => setTip((t) => (t?.r.sample_id === r.sample_id ? null : t))}
+                onClick={() => onPointClick?.(r.sample_id)}
+              >
+                {active && <circle cx={x} cy={y} r={st.pointSize + 4} fill="none" stroke="#ffd166" strokeWidth={2} />}
+                <Marker x={x} y={y} r={st.pointSize} shape={st.pointShape}
+                  fill={st.pointFill === "filled" ? pc : "none"} stroke={pc} opacity={st.pointAlpha}
+                  strokeWidth={st.pointFill === "filled" ? 0.5 : 1.2} />
+                {/* larger invisible hit area */}
+                <circle cx={x} cy={y} r={Math.max(6, st.pointSize + 3)} fill="transparent" />
+              </g>
             );
           });
         }
-        if (m != null && opt.kind !== "box" && opt.kind !== "violin") {
-          if (opt.kind !== "bar") parts.push(<path key="mean" d={seg(i, m, -half * 0.8, m, half * 0.8)} stroke="white" strokeWidth={1.5} />);
-          if (e > 0) parts.push(
-            <path key="err" d={`${seg(i, m - e, 0, m + e, 0)} ${seg(i, m + e, -4, m + e, 4)} ${seg(i, m - e, -4, m - e, 4)}`}
-              stroke="white" strokeWidth={1} />
-          );
+        if (m != null && opt.kind !== "box" && opt.kind !== "violin" && (st.meanMarker === "dot" || st.meanMarker === "both")) {
+          const [x, y] = P(i, m);
+          parts.push(<Marker key="meandot" x={x} y={y} r={st.meanSize} shape={st.meanShape} fill={meanCol} stroke="#0b0d12" strokeWidth={0.8} />);
         }
         if (opt.kind === "violin" && m != null) parts.push(<circle key="vm" cx={P(i, m)[0]} cy={P(i, m)[1]} r={2.5} fill="white" />);
         const [lx, ly] = H ? [L - 6, catPos(i)] : [catPos(i), T + ph + 14];
@@ -295,5 +353,15 @@ export function StatsChart({
         </text>
       )}
     </svg>
+    {tip && (
+      <div className="chart-tip" style={{ left: Math.min(tip.x + 10, W - 170), top: Math.max(0, tip.y - 70) }}>
+        <b>{tip.r.name}</b>
+        <div>{tip.r.group} · {tip.r.origin ?? "—"}</div>
+        <div>value <b>{fmtV(tip.r.value)}</b>{tip.r.raw_value != null && <> (raw {fmtV(tip.r.raw_value)}, Control {fmtV(tip.r.control_value)})</>}</div>
+        {tip.r.n_gate != null && <div className="muted">{tip.r.n_gate.toLocaleString()} events in gate</div>}
+        {onPointClick && <div className="muted">click to open in the plots</div>}
+      </div>
+    )}
+    </div>
   );
 }
