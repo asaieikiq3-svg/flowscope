@@ -294,7 +294,13 @@ class Store:
                 return c
         from flowscope.analysis.compensation import auto_compensate
 
-        c = auto_compensate(s)
+        from .compute import HEAVY
+
+        with HEAVY:
+            with self._cache_lock:            # another request may have finished it
+                c = self._comp_cache.get(sid)
+            if c is None:
+                c = auto_compensate(s)
         if c is s:
             return s                            # no spillover: nothing to cache
         with self._cache_lock:
