@@ -24,6 +24,19 @@ FCS ファイル（および Attune `.atx` エクスポート）を読み込み�
 > 開発用には従来どおり `_run_api.bat` + `_run_web.bat`（http://localhost:5173）も使えます。
 > 下の Streamlit 版（`start_flowscope.bat`）は旧バージョンです。
 
+## ラボの LAN ディスクで配布する（管理者向け）
+
+利用者は Python も Node.js も不要です。各自の PC にコピーしてローカルで動き、セッションは各自の
+`%LOCALAPPDATA%\FlowScope` に保存されます（他の人とは共有されません）。
+
+1. `VERSION` の番号を上げます（例 `1.0.0` → `1.1.0`）。
+2. **`build_exe.bat`** をダブルクリック → `build\exe\FlowScope\FlowScope.exe` ができ、最後に自己テストを行います。
+3. **`publish_to_lan.bat \\lab-nas\software\FlowScope`**（フォルダは初回だけ指定、以後は記憶）で LAN ディスクにコピーします。
+   `versions\<版>\` をコピーしたあと、最後に `latest.txt` を書き換えるので、コピー途中の版を利用者が使うことはありません。
+
+利用者は LAN ディスクの **`FlowScope.bat`** をダブルクリックするだけです。初回（と更新後）に自分の PC へコピーされ、
+デスクトップにショートカットが作られます。次回以降は、起動時に新しい版があれば自動で切り替わります。
+
 ## 主な機能
 
 - **入力**: FCS 3.0 / 3.1 / 3.2、Attune `.atx`（アーカイブ内の FCS を自動展開）
