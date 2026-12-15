@@ -31,7 +31,7 @@ FCS ファイル（および Attune `.atx` エクスポート）を読み込み�
 
 1. `VERSION` の番号を上げます（例 `1.0.0` → `1.1.0`）。
 2. **`build_exe.bat`** をダブルクリック → `build\exe\FlowScope\FlowScope.exe` ができ、最後に自己テストを行います。
-3. **`publish_to_lan.bat \\lab-nas\software\FlowScope`**（フォルダは初回だけ指定、以後は記憶）で LAN ディスクにコピーします。
+3. **`publish_to_lan.bat`** をダブルクリックし、LAN のフォルダを入力（初回だけ。以後は記憶。`&`・`( )`・空白・日本語を含むパスも可）で LAN ディスクにコピーします。
    `versions\<版>\` をコピーしたあと、最後に `latest.txt` を書き換えるので、コピー途中の版を利用者が使うことはありません。
 
 利用者は LAN ディスクの **`FlowScope.bat`** をダブルクリックするだけです。初回（と更新後）に自分の PC へコピーされ、
