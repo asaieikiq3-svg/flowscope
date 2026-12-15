@@ -3,7 +3,8 @@
 
 body.ultra {
   --accent: #ff3ea5;
-  font-family: "Comic Sans MS", "Comic Neue", "Segoe Print", "HGP創英角ﾎﾟｯﾌﾟ体", "HG創英角ﾎﾟｯﾌﾟ体", cursive, sans-serif;
+  font-family: "Comic Sans MS", "Comic Neue", "Segoe Print", "HGP創英角ﾎﾟｯﾌﾟ体", "HG創英角ﾎﾟｯﾌﾟ体", cursive, sans-serif,
+    "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji";
   background:
     radial-gradient(circle at 10% 20%, rgba(255, 62, 165, 0.12) 0 12%, transparent 13%),
     radial-gradient(circle at 85% 70%, rgba(62, 200, 255, 0.12) 0 10%, transparent 11%),
@@ -15,13 +16,27 @@ body.ultra .app { font-family: inherit; }
 /* Rainbow, bouncing title */
 body.ultra header h1 {
   font-size: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  animation: ultra-bounce 1.2s ease-in-out infinite;
+}
+/* Rainbow only on the text part; emoji keep their own colours. */
+body.ultra header h1 .title-text {
   background: linear-gradient(90deg, #ff3e3e, #ffb03e, #f6ff3e, #3eff7a, #3ec8ff, #a53eff, #ff3ea5);
   background-size: 300% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: ultra-rainbow 3s linear infinite, ultra-bounce 1.2s ease-in-out infinite;
+  animation: ultra-rainbow 3s linear infinite;
   display: inline-block;
+}
+body.ultra header h1 .title-emoji {
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+  color: initial;
+  -webkit-text-fill-color: initial;
+  background: none;
+  letter-spacing: 2px;
 }
 @keyframes ultra-rainbow { to { background-position: 300% 0; } }
 @keyframes ultra-bounce { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-4px) rotate(2deg); } }

@@ -7,7 +7,7 @@ import { FolderBrowser } from "./FolderBrowser";
 import { collectDropped, uploadFile } from "./dropload";
 import { type PanelState, PlotPanel } from "./PlotPanel";
 import { getLang, type Lang, setLang, T } from "./i18n";
-import { appName, applyUltra, FUN_MODE_AVAILABLE, isUltra, NORMAL_NAME, setUltra, silly, ULTRA_NAME } from "./funMode"; // funMode
+import { appTitleParts, applyUltra, FUN_MODE_AVAILABLE, isUltra, NORMAL_NAME, setUltra, silly, ULTRA_NAME } from "./funMode"; // funMode
 
 // Layout: compact load bar on top, an optional "Manage samples" section
 // (groups / subgroups / markers), then a sample browser sidebar next to the
@@ -220,7 +220,10 @@ export function App() {
         </div>
       )}
       <header>
-        <h1 title={T("Settings")} onClick={() => setSettingsOpen(!settingsOpen)} style={{ cursor: "pointer" }}>{appName()}</h1>
+        <h1 title={T("Settings")} onClick={() => setSettingsOpen(!settingsOpen)} style={{ cursor: "pointer" }}>
+          <span className="title-text">{appTitleParts().text}</span>
+          {appTitleParts().emoji && <span className="title-emoji">{appTitleParts().emoji}</span>}
+        </h1>
         <div className="load-bar">
           <input
             type="text"
