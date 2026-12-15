@@ -182,3 +182,46 @@ def draw_brackets(ax, groups: list[str], data: dict, brackets: list[dict], mode:
                 ha="center", va="bottom", fontsize=6 if mode == "stars" else 5)
     lo, hi = ax.get_ylim()
     ax.set_ylim(lo, max(hi, top + step * (len(brackets) + 0.9)))
+
+
+# --------------------------------------------------------------------------
+# Control normalisation
+# --------------------------------------------------------------------------
+
+def match_key(s: Sample, match_by: list[str]) -> tuple:
+    """Pairing key: samples sharing it belong to the same Control."""
+    vals = {"origin": s.origin or "—", "group": s.group or "ungrouped", "subgroup": s.subgroup or "—"}
+    return tuple(vals[m] for m in match_by)
+
+
+def control_values(ctrl_ids: list[str], match_by: list[str], metric: str, row_for) -> dict:
+    """match key -> {mean, names}: mean metric of the Control samples per key
+    (several Controls on the same day are averaged)."""
+    from .store import STORE
+
+    acc: dict[tuple, dict] = {}
+    for sid in ctrl_ids:
+        s = STORE.samples[sid]
+        v = row_for(sid).get(metric)
+        if v is None or not math.isfinite(v):
+            continue
+        a = acc.setdefault(match_key(s, match_by), {"vals": [], "names": []})
+        a["vals"].append(float(v))
+        a["names"].append(s.name)
+    return {k: {"mean": float(np.mean(a["vals"])), "names": a["names"]} for k, a in acc.items() if a["vals"]}
+
+
+def normalize_value(v: Optional[float], c: float, mode: str) -> Optional[float]:
+    if v is None:
+        return None
+    if mode == "diff":
+        return _f(v - c)
+    if c == 0:
+        return None
+    if mode == "ratio":
+        return _f(v / c)
+    if mode == "percent":
+        return _f(100.0 * v / c)
+    if mode == "log2":
+        return _f(math.log2(v / c)) if v > 0 and c > 0 else None
+    return v

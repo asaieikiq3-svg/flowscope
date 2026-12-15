@@ -521,3 +521,8 @@ button.seg.active.warn { background: #b7791f; border-color: #b7791f; }
 .auto-assign .spacer { flex: 1; }
 .small-input.tiny { width: 56px; }
 .small-input.wide { width: 280px; }
+
+/* Shared group selector / Control normalisation */
+.chip-n { margin-left: 4px; font-size: 9px; color: var(--muted); }
+.normalize-row { padding: 3px 6px; border: 1px dashed var(--border); border-radius: 6px; }
+.overlay-group .group-name { min-width: 160px; }

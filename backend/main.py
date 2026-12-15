@@ -39,7 +39,7 @@ from .store import STORE
 app = FastAPI(title="FlowScope API", version="0.1.0")
 
 # Bump together with frontend/src/api.ts API_VERSION when the API changes.
-API_VERSION = 46
+API_VERSION = 47
 
 ERROR_LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "flowscope_api_errors.log")
 
@@ -642,6 +642,14 @@ class GroupStatsRequest(BaseModel):
     filter_origins: Optional[list[str]] = None   # folders / .atx (e.g. one antibody panel)
     sample_ids: Optional[list[str]] = None
     colors: Optional[list[str]] = None           # figure colours per compared group
+    # Control normalisation: value of each sample relative to the mean of the
+    # Control sample(s) that share its match_by keys (e.g. same folder = same
+    # day, and same group = same timepoint): drug A / Control vs drug B / Control.
+    normalize: str = "none"              # none | ratio | percent | diff | log2
+    control_field: str = "subgroup"      # which label marks the Control
+    control_value: str = "Control"
+    match_by: list[str] = ["origin", "group"]   # origin | group | subgroup
+    exclude_controls: bool = True        # drop the Controls themselves (they become 1)
     # Figure: significance brackets
     sig: str = "stars"                   # off | stars | p
     sig_pairs: str = "all"               # all | vs_first (each vs the first group)
@@ -663,9 +671,34 @@ def _group_stats(req: GroupStatsRequest) -> dict:
     chain = [g.model_dump() for g in req.gate_chain]
     ids = req.sample_ids or list(STORE.samples.keys())
 
+    from .stats import control_values, normalize_value
+
+    norm = req.normalize if req.normalize in ("ratio", "percent", "diff", "log2") else "none"
+    is_ctrl = (lambda s: ((s.group if req.control_field == "group" else s.subgroup) or "") == req.control_value)
+    match_by = [m for m in req.match_by if m in ("origin", "group", "subgroup") and m != req.control_field]
+    cache: dict[str, dict] = {}
+
+    def row_for(sid: str) -> dict:
+        if sid not in cache:
+            cache[sid] = sample_row(STORE.get(sid, req.compensate), chain, req.channel)
+        return cache[sid]
+
+    # Controls are looked up among ALL samples (they may be excluded from the
+    # comparison itself), restricted only by the folder filter.
+    ctrl = {}
+    if norm != "none":
+        ctrl_ids = [
+            sid for sid in ids
+            if (s := STORE.samples.get(sid)) is not None and is_ctrl(s)
+            and (req.filter_origins is None or (s.origin or "—") in req.filter_origins)
+            and not [c for c in _chain_channels(chain) if c not in s.channel_names]
+        ]
+        ctrl = control_values(ctrl_ids, match_by, req.metric, row_for)
+
     rows: list[dict] = []
     values: dict[str, list[float]] = {}
     order: list[str] = []
+    n_no_control = 0
     for sid in ids:
         s = STORE.samples.get(sid)
         if s is None:
@@ -675,6 +708,8 @@ def _group_stats(req: GroupStatsRequest) -> dict:
         if req.filter_subgroups is not None and (s.subgroup or "—") not in req.filter_subgroups:
             continue
         if req.filter_origins is not None and (s.origin or "—") not in req.filter_origins:
+            continue
+        if norm != "none" and req.exclude_controls and is_ctrl(s):
             continue
         key = group_key(s, req.group_by)
         if req.groups is not None and key not in req.groups:
@@ -686,10 +721,23 @@ def _group_stats(req: GroupStatsRequest) -> dict:
             rows.append({"sample_id": sid, "name": s.name, "group": key,
                          "error": f"missing channel {missing[0]}"})
             continue
-        r = sample_row(STORE.get(sid, req.compensate), chain, req.channel)
+        r = dict(row_for(sid))
         r.update({"sample_id": sid, "name": s.name, "group": key, "value": r[req.metric],
                   "origin": s.origin,
                   "channel_label": STORE.channel_label(req.channel, s.origin) if req.channel else None})
+        if norm != "none":
+            from .stats import match_key
+
+            r["raw_value"] = r["value"]
+            c = ctrl.get(match_key(s, match_by))
+            if c is None:
+                n_no_control += 1
+                r["value"] = None
+                r["error"] = (f"no {req.control_field} '{req.control_value}' in the same "
+                              f"{' + '.join('folder' if m == 'origin' else m for m in match_by) or 'data set'}")
+            else:
+                r["control_value"], r["control_names"] = c["mean"], c["names"]
+                r["value"] = normalize_value(r["raw_value"], c["mean"], norm)
         rows.append(r)
         if key not in order:
             order.append(key)
@@ -709,6 +757,10 @@ def _group_stats(req: GroupStatsRequest) -> dict:
                 ch_labels.append(lab)
     if req.metric in ("median", "geo_mean") and req.channel:
         label = f"{label} — {' / '.join(ch_labels) or STORE.channel_label(req.channel)}"
+    if norm != "none":
+        c = req.control_value
+        label = {"ratio": f"{label} / {c}", "percent": f"{label} (% of {c})",
+                 "diff": f"{label} − {c}", "log2": f"log2({label} / {c})"}[norm]
     plotted = list(out["data"].keys())
     brackets = (
         [] if req.sig == "off"
@@ -721,6 +773,7 @@ def _group_stats(req: GroupStatsRequest) -> dict:
         "metric_label": label,
         "brackets": brackets,
         "channel_labels": ch_labels,
+        "n_no_control": n_no_control,
         "_data": out["data"],
     }
 
