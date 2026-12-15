@@ -3,5 +3,12 @@ REM Helper: run the FlowScope backend API. Launched by start_webapp.bat.
 REM Keep this window open while using the app.
 cd /d "%~dp0"
 call ".venv\Scripts\activate.bat"
+REM Print a Python traceback even if the process crashes in native code (numpy etc.).
+set PYTHONFAULTHANDLER=1
 echo [FlowScope API] http://127.0.0.1:8000   (close this window to stop)
-uvicorn backend.main:app --port 8000
+python -c "import struct, sys; print('[FlowScope API] Python', sys.version.split()[0], str(struct.calcsize('P') * 8) + '-bit')"
+python -X faulthandler -m uvicorn backend.main:app --port 8000
+echo.
+echo [FlowScope API] The API has stopped (exit code %ERRORLEVEL%).
+echo [FlowScope API] Copy the messages above when reporting the problem.
+pause
