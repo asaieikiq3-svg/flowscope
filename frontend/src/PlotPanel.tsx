@@ -12,6 +12,7 @@ export interface PanelState {
   specs: PlotSpec[];
   gates: Gate[];
   cols: number;
+  perSample?: boolean;
 }
 
 // Manages a grid of plots and the central list of gates. Each plot references a
@@ -45,6 +46,9 @@ export function PlotPanel({
   const [overPid, setOverPid] = useState<number | null>(null); // drop target highlight
   const [statsOpen, setStatsOpen] = useState(false);
   const [overlayOpen, setOverlayOpen] = useState(false);
+  // Gate edit mode: false = edits change the common gate (all samples),
+  // true = edits adjust the gate for the plot's current sample only.
+  const [perSample, setPerSample] = useState(false);
 
   useEffect(() => {
     api.transforms().then((r) => setTransforms(r.transforms)).catch(() => {});
@@ -52,9 +56,9 @@ export function PlotPanel({
 
   // --- session save / restore -----------------------------------------
   useEffect(() => {
-    onState?.({ specs, gates, cols });
+    onState?.({ specs, gates, cols, perSample });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [specs, gates, cols]);
+  }, [specs, gates, cols, perSample]);
 
   useEffect(() => {
     if (!restore) return;
@@ -64,6 +68,7 @@ export function PlotPanel({
     setSpecs(sp);
     setGates(gs);
     setCols(st.cols ?? 2);
+    setPerSample(!!st.perSample);
     setSeq(Math.max(0, ...sp.map((s) => s.pid)));
     ownRef.current = new Map(sp.filter((s) => s.ownGateId).map((s) => [s.pid, s.ownGateId as string]));
     idSeqRef.current = Math.max(0, ...gs.map((g) => Number(/^gate-(\d+)$/.exec(g.id)?.[1] ?? 0)));
@@ -188,13 +193,29 @@ export function PlotPanel({
   // before React re-renders (e.g. drag events right after finishing a gate)
   // update the same gate instead of creating duplicates. The gate's parent is
   // always the plot's CURRENT parent, so stats use the same chain as the plot.
+  //
+  // Per-sample mode: editing an existing gate stores the new shape as an
+  // override for the plot's current sample only (same gate number/name).
   function upsertGate(spec: PlotSpec, shape: GateShape): string {
     const clean = toShape(shape);
     const existingId = ownRef.current.get(spec.pid) ?? spec.ownGateId ?? null;
     if (existingId) {
       ownRef.current.set(spec.pid, existingId);
       setGates((prev) =>
-        prev.map((g) => (g.id === existingId ? { ...g, ...clean, parentId: spec.parentGateId } : g))
+        prev.map((g) => {
+          if (g.id !== existingId) return g;
+          if (perSample) {
+            return { ...g, parentId: spec.parentGateId, overrides: { ...(g.overrides ?? {}), [spec.sampleId]: clean } };
+          }
+          // Common edit: this sample follows the common gate again (drop its
+          // adjustment) so the plot shows exactly what is now applied.
+          let overrides = g.overrides;
+          if (overrides?.[spec.sampleId]) {
+            overrides = { ...overrides };
+            delete overrides[spec.sampleId];
+          }
+          return { ...g, ...clean, overrides, parentId: spec.parentGateId };
+        })
       );
       return existingId;
     }
@@ -208,6 +229,36 @@ export function PlotPanel({
     });
     update(spec.pid, { ownGateId: id });
     return id;
+  }
+
+  // --- per-sample adjustments ----------------------------------------
+  // Drop one sample's adjustment (it goes back to the common shape).
+  function resetSample(gateId: string, sampleId: string) {
+    setGates((prev) => prev.map((g) => {
+      if (g.id !== gateId || !g.overrides?.[sampleId]) return g;
+      const ov = { ...g.overrides };
+      delete ov[sampleId];
+      return { ...g, overrides: ov, rev: (g.rev ?? 0) + 1 };
+    }));
+  }
+
+  // Drop all adjustments of a gate: every sample uses the common shape.
+  function resetAll(gateId: string) {
+    setGates((prev) => prev.map((g) => (g.id === gateId ? { ...g, overrides: {}, rev: (g.rev ?? 0) + 1 } : g)));
+  }
+
+  // Make one sample's shape the common shape for all samples.
+  function applyToAll(gateId: string, sampleId: string) {
+    setGates((prev) => prev.map((g) => {
+      if (g.id !== gateId) return g;
+      const ov = g.overrides?.[sampleId];
+      return { ...g, ...(ov ? toShape(ov) : {}), overrides: {}, rev: (g.rev ?? 0) + 1 };
+    }));
+  }
+
+  function resetEverything() {
+    if (!window.confirm("Reset every per-sample adjustment of every gate to the common range?")) return;
+    setGates((prev) => prev.map((g) => (g.overrides && Object.keys(g.overrides).length ? { ...g, overrides: {}, rev: (g.rev ?? 0) + 1 } : g)));
   }
 
   function renameGate(id: string, name: string) {
@@ -281,6 +332,11 @@ export function PlotPanel({
         >
           〰 Overlay
         </button>
+        <span className="gate-mode" title="Gate edits apply to all samples (common gate) or only to the sample shown in the plot">
+          <span className="muted">Gate edits:</span>
+          <button className={!perSample ? "seg active" : "seg"} onClick={() => setPerSample(false)}>all samples</button>
+          <button className={perSample ? "seg active warn" : "seg"} onClick={() => setPerSample(true)}>this sample only</button>
+        </span>
         <span className="spacer" />
         <label className="muted">Columns</label>
         <select value={cols} onChange={(e) => setCols(Number(e.target.value))}>
@@ -298,6 +354,10 @@ export function PlotPanel({
             onRename={renameGate}
             onDelete={deleteGateFromManager}
             onRenumber={renumberGates}
+            samples={samples}
+            onResetAll={resetAll}
+            onResetSample={resetSample}
+            onResetEverything={resetEverything}
           />
         </div>
       )}
@@ -359,6 +419,9 @@ export function PlotPanel({
                   onUpsertGate={(shape) => upsertGate(spec, shape)}
                   onRenameGate={renameGate}
                   onCreateChild={() => createChild(spec)}
+                  perSample={perSample}
+                  onResetSample={(gid) => resetSample(gid, spec.sampleId)}
+                  onApplyToAll={(gid) => applyToAll(gid, spec.sampleId)}
                   rev={rev}
                   plotNo={i + 1}
                   headerDragProps={{

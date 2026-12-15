@@ -31,15 +31,48 @@ export function App() {
   samplesRef.current = samples;
   const autoTimer = useRef<number | undefined>(undefined);
   const restoringRef = useRef(false);
+  // Autosave is paused until the startup check is done, and — when an
+  // autosave exists — until the user picks Restore or dismiss. Otherwise a
+  // freshly opened (empty) tab would overwrite the saved work.
+  const blockedRef = useRef(true);
+  const dirtyRef = useRef(false);
+
+  function canAutosave() {
+    return !blockedRef.current && !restoringRef.current && samplesRef.current.length > 0 && !!panelRef.current;
+  }
 
   // Autosave a few seconds after the last change (plots, gates, groups...).
   function scheduleAutosave() {
+    dirtyRef.current = true;
     window.clearTimeout(autoTimer.current);
     autoTimer.current = window.setTimeout(() => {
-      if (restoringRef.current || samplesRef.current.length === 0 || !panelRef.current) return;
+      if (!canAutosave()) return;
+      dirtyRef.current = false;
       api.saveSession("_autosave", { panel: panelRef.current }).catch(() => {});
     }, 4000);
   }
+
+  // Save immediately when the tab is hidden or closed (sendBeacon survives
+  // the page unloading), so the last seconds of work are not lost.
+  useEffect(() => {
+    const flush = () => {
+      if (!dirtyRef.current || !canAutosave()) return;
+      dirtyRef.current = false;
+      window.clearTimeout(autoTimer.current);
+      const body = new Blob([JSON.stringify({ name: "_autosave", ui: { panel: panelRef.current } })], { type: "application/json" });
+      if (!navigator.sendBeacon("/api/sessions/save", body)) {
+        fetch("/api/sessions/save", { method: "POST", body, keepalive: true, headers: { "Content-Type": "application/json" } }).catch(() => {});
+      }
+    };
+    const onVis = () => { if (document.visibilityState === "hidden") flush(); };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function saveSession(name: string): Promise<string> {
     try {
@@ -63,6 +96,7 @@ export function App() {
       setStatus(`Opened "${name}" (${r.saved_at}) · ${r.count} sample(s)` + (r.warnings.length ? ` · ⚠ ${r.warnings.join("; ")}` : ""));
       setSessionOpen(false);
       setAutoOffer(null);
+      blockedRef.current = false;
     } catch (e) {
       setStatus(`Error: ${(e as Error).message}`);
     } finally {
@@ -81,8 +115,9 @@ export function App() {
         if (h.samples > 0) refresh();
         api.sessions().then((l) => {
           const a = l.find((s) => s.name === "_autosave");
-          if (a && a.n_samples > 0) setAutoOffer(a);
-        }).catch(() => {});
+          if (a && a.n_samples > 0) setAutoOffer(a);   // stays blocked until Restore / dismiss
+          else blockedRef.current = false;
+        }).catch(() => { blockedRef.current = false; });
       })
       .catch(() => setBackendOk(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -227,7 +262,13 @@ export function App() {
         <div className="banner info">
           Autosaved work found ({autoOffer.saved_at}, {autoOffer.n_samples} samples, {autoOffer.n_plots} plots, {autoOffer.n_gates} gates).{" "}
           <button className="seg" onClick={() => openSession("_autosave")} disabled={loading}>Restore</button>{" "}
-          <button className="link-btn" onClick={() => setAutoOffer(null)}>dismiss</button>
+          <button className="link-btn" onClick={() => {
+            if (!window.confirm("Start fresh? The autosave will be overwritten by the new work (it is kept as 'autosave (previous run)' only if the API was restarted).")) return;
+            setAutoOffer(null);
+            blockedRef.current = false;
+            scheduleAutosave();
+          }}>start fresh</button>
+          <span className="muted"> · autosave is paused until you choose</span>
         </div>
       )}
 

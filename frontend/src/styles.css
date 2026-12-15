@@ -499,3 +499,25 @@ button.chip.dragging { outline: 1px dashed #ffd166; }
 .overlay-group { display: flex; align-items: flex-start; gap: 6px; }
 .overlay-group .group-name { flex: none; min-width: 70px; font-size: 11px; padding-top: 2px; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+
+/* Palette editor */
+.palette-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.palette-editor select { padding: 2px 6px; font-size: 12px; }
+.color-swatch { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; font-size: 11px; }
+.color-swatch input[type="color"] {
+  width: 18px; height: 18px; padding: 0; border: 1px solid var(--border); border-radius: 3px; background: none; cursor: pointer;
+}
+
+/* Per-sample gate mode */
+.gate-mode { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; }
+.gate-mode button.seg { padding: 2px 8px; font-size: 12px; }
+button.seg.active.warn { background: #b7791f; border-color: #b7791f; }
+.adjusted-badge { color: #ffd166; font-size: 11px; }
+.per-sample-line { margin-top: 4px; }
+.override-list { margin: 2px 0 0; padding-left: 14px; font-size: 11px; }
+
+/* Auto assign */
+.auto-assign { display: flex; flex-direction: column; gap: 6px; }
+.auto-assign .spacer { flex: 1; }
+.small-input.tiny { width: 56px; }
+.small-input.wide { width: 280px; }

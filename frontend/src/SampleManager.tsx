@@ -14,12 +14,15 @@ export function SampleManager({
   onChanged: () => void;        // groups changed -> reload sample list
   onLabelsChanged: () => void;  // marker renamed -> refetch plot labels
 }) {
-  const [tab, setTab] = useState<"groups" | "rename" | "markers">("groups");
+  const [tab, setTab] = useState<"groups" | "auto" | "rename" | "markers">("groups");
   return (
     <div className="manager">
       <div className="param-buttons">
         <button className={tab === "groups" ? "seg active" : "seg"} onClick={() => setTab("groups")}>
           Groups / subgroups
+        </button>
+        <button className={tab === "auto" ? "seg active" : "seg"} onClick={() => setTab("auto")}>
+          Auto from names
         </button>
         <button className={tab === "rename" ? "seg active" : "seg"} onClick={() => setTab("rename")}>
           Rename groups
@@ -30,10 +33,12 @@ export function SampleManager({
       </div>
       {tab === "groups" ? (
         <GroupEditor samples={samples} onChanged={onChanged} />
+      ) : tab === "auto" ? (
+        <AutoAssign samples={samples} onChanged={onChanged} />
       ) : tab === "rename" ? (
         <GroupRenamer samples={samples} onChanged={onChanged} />
       ) : (
-        <MarkerEditor onChanged={onLabelsChanged} />
+        <MarkerEditor samples={samples} onChanged={onLabelsChanged} />
       )}
     </div>
   );
@@ -169,17 +174,21 @@ function SampleRow({
   );
 }
 
-function MarkerEditor({ onChanged }: { onChanged: () => void }) {
+function MarkerEditor({ samples, onChanged }: { samples: SampleMeta[]; onChanged: () => void }) {
   const [rows, setRows] = useState<MarkerInfo[]>([]);
   const [err, setErr] = useState("");
+  // "" = all folders; otherwise names apply to that folder/.atx only
+  // (different antibody panels in different folders).
+  const [origin, setOrigin] = useState("");
+  const origins = [...new Set(samples.map((s) => s.origin ?? "—"))];
 
   useEffect(() => {
-    api.markers().then(setRows).catch((e) => setErr((e as Error).message));
-  }, []);
+    api.markers(origin || undefined).then(setRows).catch((e) => setErr((e as Error).message));
+  }, [origin]);
 
   async function save(det: string, marker: string) {
     try {
-      const r = await api.setMarker(det, marker);
+      const r = await api.setMarker(det, marker, origin || undefined);
       setRows((prev) => prev.map((x) => (x.detector === det ? r : x)));
       onChanged();
     } catch (e) {
@@ -189,7 +198,16 @@ function MarkerEditor({ onChanged }: { onChanged: () => void }) {
 
   return (
     <div className="marker-editor">
-      <p className="muted">Name the molecule measured on each detector (e.g. BL1 → CD4). Shown on axes and in stats.</p>
+      <div className="mgr-row">
+        <select value={origin} onChange={(e) => setOrigin(e.target.value)} title="Which folder the names apply to">
+          <option value="">All folders</option>
+          {origins.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+        <span className="muted">
+          Name the molecule on each detector (e.g. BL1 → CD4). Different antibody panels: pick the folder and name its
+          markers separately; "All folders" overwrites every folder.
+        </span>
+      </div>
       {err && <div className="banner error">Error: {err}</div>}
       <table className="mgr-table">
         <thead><tr><th>Detector</th><th>Fluor</th><th>Marker</th><th>Shown as</th></tr></thead>
@@ -215,7 +233,10 @@ function MarkerRow({ r, onSave }: { r: MarkerInfo; onSave: (m: string) => void }
         <input className="group-edit" value={v} onChange={(e) => setV(e.target.value)} onBlur={commit}
           onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
       </td>
-      <td className="muted">{r.label}</td>
+      <td className="muted">
+        {r.label}
+        {r.varies && r.varies.length > 1 && <span className="adjusted-badge" title={r.varies.join("\n")}> differs by folder: {r.varies.join(" / ")}</span>}
+      </td>
     </tr>
   );
 }
@@ -406,6 +427,150 @@ function BulkRename({
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+
+// Auto-assign groups / subgroups from sample names: take a token after
+// splitting by a delimiter, capture with a regular expression, or look for
+// keywords. Live preview; unmatched samples are left unchanged.
+function AutoAssign({ samples, onChanged }: { samples: SampleMeta[]; onChanged: () => void }) {
+  const [field, setField] = useState<"subgroup" | "group">("subgroup");
+  const [method, setMethod] = useState<"token" | "regex" | "keywords">("token");
+  const [delim, setDelim] = useState("_");
+  const [index, setIndex] = useState(2);           // 1-based; negative = from the end
+  const [count, setCount] = useState(1);           // tokens to join
+  const [pattern, setPattern] = useState("(Control|Drug[A-Z])");
+  const [keywords, setKeywords] = useState("Control, DrugA, DrugB");
+  const [caseSens, setCaseSens] = useState(false);
+  const [stripExt, setStripExt] = useState(true);
+  const [origin, setOrigin] = useState("");
+  const [query, setQuery] = useState("");
+  const [msg, setMsg] = useState("");
+
+  const origins = [...new Set(samples.map((s) => s.origin ?? "—"))];
+  const scoped = samples.filter((s) => (!origin || (s.origin ?? "—") === origin) && matchesQuery(s, query));
+
+  let reErr = "";
+  let re: RegExp | null = null;
+  if (method === "regex") {
+    try { re = new RegExp(pattern, caseSens ? "" : "i"); } catch (e) { reErr = (e as Error).message; }
+  }
+  const kws = keywords.split(",").map((k) => k.trim()).filter(Boolean);
+
+  function extract(nameRaw: string): string | null {
+    const name = stripExt ? nameRaw.replace(/\.(fcs|atx)$/i, "") : nameRaw;
+    if (method === "token") {
+      if (!delim) return null;
+      const parts = name.split(delim);
+      const start = index > 0 ? index - 1 : parts.length + index;
+      if (start < 0 || start >= parts.length) return null;
+      const v = parts.slice(start, start + Math.max(1, count)).join(delim).trim();
+      return v || null;
+    }
+    if (method === "regex") {
+      if (!re) return null;
+      const m = re.exec(name);
+      if (!m) return null;
+      return (m[1] ?? m[0]).trim() || null;
+    }
+    const low = caseSens ? name : name.toLowerCase();
+    // Longest keyword first so "DrugAB" wins over "DrugA".
+    const hit = [...kws].sort((a, b) => b.length - a.length).find((k) => low.includes(caseSens ? k : k.toLowerCase()));
+    return hit ?? null;
+  }
+
+  const preview = scoped.map((s) => ({ s, cur: (field === "group" ? s.group : s.subgroup) ?? "", v: extract(s.name) }));
+  const changes = preview.filter((p) => p.v !== null && p.v !== p.cur);
+  const values = [...new Set(preview.map((p) => p.v).filter((v): v is string => !!v))];
+
+  async function apply() {
+    if (changes.length === 0) return;
+    try {
+      const r = await api.assign(field, Object.fromEntries(changes.map((c) => [c.s.id, c.v as string])));
+      setMsg(`Set ${field} on ${r.changed} sample(s).`);
+      onChanged();
+    } catch (e) {
+      setMsg(`Error: ${(e as Error).message}`);
+    }
+  }
+
+  return (
+    <div className="auto-assign">
+      <div className="mgr-row">
+        <span className="muted">Set</span>
+        <select value={field} onChange={(e) => setField(e.target.value as "subgroup" | "group")}>
+          <option value="subgroup">subgroup</option>
+          <option value="group">group</option>
+        </select>
+        <span className="muted">from the sample name by</span>
+        <select value={method} onChange={(e) => setMethod(e.target.value as "token" | "regex" | "keywords")}>
+          <option value="token">splitting at a delimiter</option>
+          <option value="keywords">finding keywords</option>
+          <option value="regex">regular expression</option>
+        </select>
+        <select value={origin} onChange={(e) => setOrigin(e.target.value)} title="Samples to change">
+          <option value="">All folders</option>
+          {origins.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+        <input type="text" className="small-input" placeholder="Filter samples" value={query} onChange={(e) => setQuery(e.target.value)} />
+      </div>
+      <div className="mgr-row">
+        {method === "token" && (
+          <>
+            <span className="muted">delimiter</span>
+            <input className="small-input tiny" value={delim} onChange={(e) => setDelim(e.target.value)} />
+            <span className="muted">take part #</span>
+            <input className="small-input tiny" type="number" value={index} onChange={(e) => setIndex(Number(e.target.value) || 1)}
+              title="1 = first part; -1 = last part" />
+            <span className="muted">and join</span>
+            <input className="small-input tiny" type="number" min={1} value={count} onChange={(e) => setCount(Math.max(1, Number(e.target.value) || 1))} />
+            <span className="muted">part(s)</span>
+          </>
+        )}
+        {method === "keywords" && (
+          <>
+            <span className="muted">keywords (comma-separated)</span>
+            <input className="small-input wide" value={keywords} onChange={(e) => setKeywords(e.target.value)} />
+          </>
+        )}
+        {method === "regex" && (
+          <>
+            <span className="muted">pattern (group 1 = value)</span>
+            <input className="small-input wide" value={pattern} onChange={(e) => setPattern(e.target.value)} />
+          </>
+        )}
+        {method !== "token" && (
+          <label className="export-check"><input type="checkbox" checked={caseSens} onChange={(e) => setCaseSens(e.target.checked)} /> match case</label>
+        )}
+        <label className="export-check"><input type="checkbox" checked={stripExt} onChange={(e) => setStripExt(e.target.checked)} /> ignore .fcs</label>
+        <span className="spacer" />
+        <button className="seg active" disabled={changes.length === 0 || !!reErr} onClick={apply}>
+          Apply to {changes.length} sample(s)
+        </button>
+      </div>
+      {reErr && <div className="range-err">Invalid pattern: {reErr}</div>}
+      {msg && <div className="muted">{msg}</div>}
+      <div className="muted">
+        Found values: {values.length ? values.join(", ") : "—"} · {preview.filter((p) => p.v === null).length} sample(s) not matched (left unchanged)
+      </div>
+      <div className="mgr-table-wrap bulk-preview">
+        <table className="mgr-table">
+          <thead><tr><th>Sample</th><th>Folder</th><th>Current {field}</th><th></th><th>New</th></tr></thead>
+          <tbody>
+            {preview.map(({ s, cur, v }) => (
+              <tr key={s.id} className={v !== null && v !== cur ? "checked" : undefined}>
+                <td className="sample-name">{s.name}</td>
+                <td className="muted">{s.origin ?? "—"}</td>
+                <td className="muted">{cur || "—"}</td>
+                <td className="muted">→</td>
+                <td>{v === null ? <span className="muted">(no match)</span> : <b>{v}</b>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

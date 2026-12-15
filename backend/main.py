@@ -111,6 +111,8 @@ class GateSpec(BaseModel):
     x_split: Optional[float] = None
     y_split: Optional[float] = None
     quadrant: Optional[str] = None
+    # Per-sample adjusted shapes: sample id -> shape fields (see gates.gate_mask)
+    overrides: Optional[dict[str, dict]] = None
 
 
 class PlotRequest(BaseModel):
@@ -344,10 +346,48 @@ def sample_channels(sid: str) -> ChannelsResponse:
         raise HTTPException(status_code=404, detail="sample not found")
     by_det = group_by_detector(s.channel_names)
     detectors = [
-        DetectorInfo(detector=det, label=STORE.detector_label(det), params=params)
+        DetectorInfo(detector=det, label=STORE.detector_label(det, s.origin), params=params)
         for det, params in by_det.items()
     ]
     return ChannelsResponse(sample_id=sid, detectors=detectors)
+
+
+@app.get("/api/channels", response_model=ChannelsResponse)
+def all_channels() -> ChannelsResponse:
+    """Union of channels over ALL samples (for stats / overlay pickers).
+
+    With several antibody panels a detector can carry different markers; its
+    label then lists them all, e.g. "BL1: CD4 / CD8".
+    """
+    params: dict[str, list[str]] = {}
+    labels: dict[str, list[str]] = {}
+    for s in STORE.samples.values():
+        for det, ps in group_by_detector(s.channel_names).items():
+            cur = params.setdefault(det, [])
+            cur.extend(p for p in ps if p not in cur)
+            lab = STORE.detector_label(det, s.origin)
+            ll = labels.setdefault(det, [])
+            if lab not in ll:
+                ll.append(lab)
+    detectors = []
+    for det, ps in params.items():
+        ll = labels[det]
+        label = ll[0] if len(ll) == 1 else f"{det}: " + " / ".join(ll)
+        detectors.append(DetectorInfo(detector=det, label=label, params=ps))
+    return ChannelsResponse(sample_id="*", detectors=detectors)
+
+
+class AssignRequest(BaseModel):
+    field: str                    # "group" | "subgroup"
+    values: dict[str, str]        # sample id -> value
+
+
+@app.post("/api/samples/assign")
+def assign(req: AssignRequest) -> dict:
+    """Per-sample group/subgroup values (e.g. extracted from sample names)."""
+    if req.field not in ("group", "subgroup"):
+        raise HTTPException(status_code=400, detail="field must be group or subgroup")
+    return {"changed": STORE.assign(req.field, req.values)}
 
 
 @app.post("/api/samples/{sid}/group", response_model=SampleMeta)
@@ -385,38 +425,72 @@ class MarkerInfo(BaseModel):
     fluor: str
     marker: str
     label: str
+    varies: list[str] = []     # (all-folders view) different labels per folder
 
 
 class MarkerUpdate(BaseModel):
     detector: str
     marker: str
+    origin: Optional[str] = None   # one folder/.atx; None = all folders
 
 
-def _marker_info(det: str) -> MarkerInfo:
+def _marker_info(det: str, origin: Optional[str] = None) -> MarkerInfo:
+    varies: list[str] = []
+    if origin is None:
+        for o, om in STORE.origin_markers.items():
+            if det in om:
+                lab = STORE.detector_label(det, o)
+                if lab not in varies:
+                    varies.append(lab)
+        if len(varies) < 2:
+            varies = []
     return MarkerInfo(
         detector=det,
-        fluor=STORE.fluor_names.get(det, ""),
-        marker=STORE.marker_names.get(det, ""),
-        label=STORE.detector_label(det),
+        fluor=STORE.fluor_of(det, origin),
+        marker=STORE.marker_of(det, origin),
+        label=STORE.detector_label(det, origin),
+        varies=varies,
     )
 
 
 @app.get("/api/markers", response_model=list[MarkerInfo])
-def list_markers() -> list[MarkerInfo]:
-    """Every detector seen in the loaded samples, with its marker name."""
+def list_markers(origin: Optional[str] = None) -> list[MarkerInfo]:
+    """Detectors (of one folder, or all) with their marker names."""
     dets: dict[str, None] = {}
     for s in STORE.samples.values():
+        if origin and (s.origin or "—") != origin:
+            continue
         for det in group_by_detector(s.channel_names):
             dets.setdefault(det, None)
-    return [_marker_info(d) for d in dets]
+    return [_marker_info(d, origin or None) for d in dets]
 
 
 @app.post("/api/markers", response_model=MarkerInfo)
 def set_marker(upd: MarkerUpdate) -> MarkerInfo:
     """Rename the marker (molecule) shown for a detector, e.g. BL1 -> CD4."""
     # Keep an explicit "" so a cleared name is not re-filled on the next load.
-    STORE.marker_names[upd.detector] = upd.marker.strip()
-    return _marker_info(upd.detector)
+    STORE.set_marker(upd.detector, upd.marker.strip(), upd.origin or None)
+    return _marker_info(upd.detector, upd.origin or None)
+
+
+def _require_channels(s, names: list[str]) -> None:
+    """400 with a clear message when a sample lacks a channel (other panel)."""
+    for ch in names:
+        if ch and ch not in s.channel_names:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Sample '{s.name}' has no channel {ch} (different antibody panel?)",
+            )
+
+
+def _chain_channels(gates) -> list[str]:
+    out: list[str] = []
+    for g in gates:
+        d = g if isinstance(g, dict) else g.model_dump()
+        out.append(d["x"])
+        if d.get("y"):
+            out.append(d["y"])
+    return out
 
 
 @app.get("/api/transforms", response_model=TransformInfo)
@@ -435,8 +509,8 @@ def plot(req: PlotRequest) -> dict:
     if s is None:
         raise HTTPException(status_code=404, detail="sample not found")
 
-    if req.x not in s.channel_names:
-        raise HTTPException(status_code=400, detail=f"unknown channel {req.x!r}")
+    _require_channels(s, [req.x] + ([req.y] if req.kind != "histogram" and req.y else []))
+    _require_channels(s, _chain_channels(req.parent_gates))
 
     # Restrict to events inside the parent gates (gating tree), if any.
     mask = (
@@ -449,7 +523,7 @@ def plot(req: PlotRequest) -> dict:
             s, req.x, transform=req.transform, bins=req.bins, mask=mask,
             x_range=req.x_range,
         )
-        data["x_label"] = STORE.channel_label(req.x)
+        data["x_label"] = STORE.channel_label(req.x, s.origin)
         data["kind"] = "histogram"
         # MFI of the whole plotted population (inside the parent gates), on raw
         # values, so a histogram gated on e.g. Gate 2 always reports its MFI.
@@ -467,8 +541,8 @@ def plot(req: PlotRequest) -> dict:
         s, req.x, req.y, transform=req.transform, bins=req.bins, mask=mask,
         x_range=req.x_range, y_range=req.y_range,
     )
-    data["x_label"] = STORE.channel_label(req.x)
-    data["y_label"] = STORE.channel_label(req.y)
+    data["x_label"] = STORE.channel_label(req.x, s.origin)
+    data["y_label"] = STORE.channel_label(req.y, s.origin)
     data["kind"] = "density"
     return data
 
@@ -481,9 +555,7 @@ def gate_stats(req: GateStatsRequest) -> GateStatsResponse:
 
     g = req.gate
     channels = [g.x] + ([g.y] if g.y else [])
-    for ch in channels:
-        if ch not in s.channel_names:
-            raise HTTPException(status_code=400, detail=f"unknown channel {ch!r}")
+    _require_channels(s, channels + _chain_channels(req.parent_gates))
 
     # Parent population = events inside all ancestor gates (whole sample if none).
     pmask = (
@@ -509,7 +581,7 @@ def gate_stats(req: GateStatsRequest) -> GateStatsResponse:
             channel_stats.append(
                 ChannelStat(
                     channel=ch,
-                    label=STORE.channel_label(ch),
+                    label=STORE.channel_label(ch, s.origin),
                     median=_finite(median_fluorescence(vals)),
                     geo_mean=_finite(geometric_mfi(vals)),
                 )
@@ -530,7 +602,9 @@ class GroupStatsRequest(BaseModel):
     # compare by group (0h vs 2h vs 12h). None = no filter.
     filter_groups: Optional[list[str]] = None
     filter_subgroups: Optional[list[str]] = None
+    filter_origins: Optional[list[str]] = None   # folders / .atx (e.g. one antibody panel)
     sample_ids: Optional[list[str]] = None
+    colors: Optional[list[str]] = None           # figure colours per compared group
     # Figure: significance brackets
     sig: str = "stars"                   # off | stars | p
     sig_pairs: str = "all"               # all | vs_first (each vs the first group)
@@ -563,6 +637,8 @@ def _group_stats(req: GroupStatsRequest) -> dict:
             continue
         if req.filter_subgroups is not None and (s.subgroup or "—") not in req.filter_subgroups:
             continue
+        if req.filter_origins is not None and (s.origin or "—") not in req.filter_origins:
+            continue
         key = group_key(s, req.group_by)
         if req.groups is not None and key not in req.groups:
             continue
@@ -574,7 +650,9 @@ def _group_stats(req: GroupStatsRequest) -> dict:
                          "error": f"missing channel {missing[0]}"})
             continue
         r = sample_row(STORE.get(sid, req.compensate), chain, req.channel)
-        r.update({"sample_id": sid, "name": s.name, "group": key, "value": r[req.metric]})
+        r.update({"sample_id": sid, "name": s.name, "group": key, "value": r[req.metric],
+                  "origin": s.origin,
+                  "channel_label": STORE.channel_label(req.channel, s.origin) if req.channel else None})
         rows.append(r)
         if key not in order:
             order.append(key)
@@ -585,8 +663,15 @@ def _group_stats(req: GroupStatsRequest) -> dict:
         order = [g for g in req.groups if g in order]
     out = compare(values, req.parametric, req.equal_var, order)
     label = METRICS[req.metric]
+    # Same detector, different markers (different panels)? Report it.
+    ch_labels: list[str] = []
+    if req.channel:
+        for r in rows:
+            lab = r.get("channel_label")
+            if lab and lab not in ch_labels:
+                ch_labels.append(lab)
     if req.metric in ("median", "geo_mean") and req.channel:
-        label = f"{label} — {STORE.channel_label(req.channel)}"
+        label = f"{label} — {' / '.join(ch_labels) or STORE.channel_label(req.channel)}"
     plotted = list(out["data"].keys())
     brackets = (
         [] if req.sig == "off"
@@ -598,6 +683,7 @@ def _group_stats(req: GroupStatsRequest) -> dict:
         "comparison": out["comparison"],
         "metric_label": label,
         "brackets": brackets,
+        "channel_labels": ch_labels,
         "_data": out["data"],
     }
 
@@ -629,7 +715,7 @@ def group_stats_figure(req: GroupStatsRequest) -> Response:
     apply_nature_style()
     ylabel = f"{req.title} {res['metric_label']}".strip()
     # Brackets are drawn here (optional, stars or p values, selectable pairs).
-    fig = group_scatter(data, ylabel=ylabel, annotate_p=None)
+    fig = group_scatter(data, ylabel=ylabel, annotate_p=None, colors=req.colors or None)
     if req.sig != "off":
         draw_brackets(fig.axes[0], list(data.keys()), data, res["brackets"], req.sig)
         fig.tight_layout()
@@ -687,6 +773,9 @@ class OverlayRequest(BaseModel):
     bins: int = 256
     x_range: Optional[list[float]] = None
     normalize: str = "max"          # none | max (% of mode) | area
+    smooth: float = 0.0             # Gaussian smoothing, sigma in bins (0 = off)
+    colors: Optional[list[str]] = None
+    line_width: float = 0.75
     compensate: bool = True
     fmt: str = "pdf"                # figure endpoint only
     offset: bool = False
@@ -702,6 +791,7 @@ def _overlay(req: OverlayRequest) -> dict:
         [s.model_dump() for s in req.series], req.channel, req.transform,
         [g.model_dump() for g in req.gate_chain], bins=req.bins,
         x_range=req.x_range, normalize=req.normalize, compensate=req.compensate,
+        smooth=req.smooth,
     )
 
 
@@ -716,7 +806,8 @@ def overlay_fig(req: OverlayRequest) -> Response:
 
     if req.fmt not in _MIME:
         raise HTTPException(status_code=400, detail=f"unsupported format {req.fmt!r}")
-    data = overlay_figure(_overlay(req), req.transform, req.fmt, req.offset, req.fill)
+    data = overlay_figure(_overlay(req), req.transform, req.fmt, req.offset, req.fill,
+                          colors=req.colors, line_width=req.line_width)
     return Response(
         content=data, media_type=_MIME[req.fmt],
         headers={"Content-Disposition": f'attachment; filename="flowscope_overlay.{req.fmt}"'},
@@ -778,8 +869,7 @@ def export(req: ExportRequest) -> Response:
     s = STORE.get(req.sample_id, req.compensate)   # cached compensation
     if s is None:
         raise HTTPException(status_code=404, detail="sample not found")
-    if req.x not in s.channel_names:
-        raise HTTPException(status_code=400, detail=f"unknown channel {req.x!r}")
+    _require_channels(s, [req.x] + _chain_channels(req.parent_gates))
     if req.kind != "histogram" and (not req.y or req.y not in s.channel_names):
         raise HTTPException(status_code=400, detail="density needs a valid y channel")
     if req.fmt not in _MIME:
@@ -795,8 +885,8 @@ def export(req: ExportRequest) -> Response:
         gate=req.gate.model_dump() if req.gate else None,
         fmt=req.fmt,
         dpi=req.dpi,
-        x_label=STORE.channel_label(req.x),
-        y_label=STORE.channel_label(req.y) if req.y else "",
+        x_label=STORE.channel_label(req.x, s.origin),
+        y_label=STORE.channel_label(req.y, s.origin) if req.y else "",
         show_axis_labels=req.show_axis_labels,
         show_count=req.show_count,
         x_range=req.x_range,

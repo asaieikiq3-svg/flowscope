@@ -18,9 +18,10 @@ export function ChannelPicker({
 
   useEffect(() => {
     let alive = true;
-    api.channels(sampleId).then((r) => {
+    // "*" = union over all samples (stats / overlay across panels).
+    (sampleId === "*" ? api.allChannels() : api.channels(sampleId)).then((r) => {
       if (alive) setDetectors(r.detectors);
-    });
+    }).catch(() => {});
     return () => {
       alive = false;
     };

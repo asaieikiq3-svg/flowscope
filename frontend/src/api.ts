@@ -68,6 +68,9 @@ export interface OverlayRequest {
   bins?: number;
   x_range?: [number, number];
   normalize: "none" | "max" | "area";
+  smooth?: number;        // Gaussian sigma in bins
+  colors?: string[];
+  line_width?: number;
 }
 
 export interface OverlayResult {
@@ -120,6 +123,7 @@ export interface MarkerInfo {
   fluor: string;
   marker: string;
   label: string;
+  varies?: string[];   // all-folders view: different labels in different folders
 }
 
 export type PlotData = DensityData | HistogramData;
@@ -253,18 +257,21 @@ export const api = {
     );
   },
 
-  async markers(): Promise<MarkerInfo[]> {
-    return jsonOrThrow(await fetch("/api/markers"));
+  async markers(origin?: string): Promise<MarkerInfo[]> {
+    return jsonOrThrow(await fetch(`/api/markers${origin ? `?origin=${encodeURIComponent(origin)}` : ""}`));
   },
 
-  async setMarker(detector: string, marker: string): Promise<MarkerInfo> {
-    return jsonOrThrow(
-      await fetch("/api/markers", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ detector, marker }),
-      })
-    );
+  async setMarker(detector: string, marker: string, origin?: string): Promise<MarkerInfo> {
+    return post("/api/markers", { detector, marker, origin: origin || null });
+  },
+
+  // Union of channels over all samples (labels list every marker per detector).
+  async allChannels(): Promise<ChannelsResponse> {
+    return jsonOrThrow(await fetch("/api/channels"));
+  },
+
+  async assign(field: "group" | "subgroup", values: Record<string, string>): Promise<{ changed: number }> {
+    return post("/api/samples/assign", { field, values });
   },
 
   async groupStats(req: GroupStatsRequest): Promise<GroupStatsResult> {
@@ -365,6 +372,8 @@ export interface GroupStatsRequest {
   groups?: string[];
   filter_groups?: string[];      // only samples in these groups
   filter_subgroups?: string[];   // only samples in these subgroups ("—" = none)
+  filter_origins?: string[];     // only samples from these folders / .atx
+  colors?: string[];             // figure colour per compared group
   parametric: boolean;
   equal_var: boolean;
   sig?: "off" | "stars" | "p";
@@ -398,6 +407,8 @@ export interface StatsRow {
   median?: number | null;
   geo_mean?: number | null;
   value?: number | null;
+  origin?: string | null;
+  channel_label?: string | null;
 }
 
 export interface GroupStatsResult {
@@ -412,4 +423,5 @@ export interface GroupStatsResult {
   };
   metric_label: string;
   brackets: { a: string; b: string; p: number | null }[];
+  channel_labels: string[];   // >1 = the MFI channel is a different marker in some samples
 }

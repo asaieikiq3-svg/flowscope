@@ -44,8 +44,23 @@ def _edge(v, default: float) -> float:
     return default if v is None else float(v)
 
 
+def effective_gate(sample: Sample, g: dict) -> dict:
+    """The gate as applied to this sample.
+
+    Per-sample mode: ``overrides`` maps sample id -> adjusted shape fields; a
+    sample with an override uses it, every other sample uses the common shape.
+    """
+    ov = (g.get("overrides") or {}).get(getattr(sample, "sample_id", None) or "")
+    if not ov:
+        return g
+    merged = dict(g)
+    merged.update({k: v for k, v in ov.items() if k not in ("overrides", "x", "y", "transform")})
+    return merged
+
+
 def gate_mask(sample: Sample, g: dict) -> np.ndarray:
     """Boolean event mask for a single gate spec (display-space params)."""
+    g = effective_gate(sample, g)
     kind = g.get("kind", "polygon")
     transform = g.get("transform", "logicle")
     x = _tx(sample, g["x"], transform)
