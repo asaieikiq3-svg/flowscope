@@ -1,9 +1,10 @@
 @echo off
 setlocal EnableDelayedExpansion
 REM ==================================================================
-REM  FlowScope - lab launcher (lives on the LAN disk).
-REM  Copies the current version to THIS PC once (and after updates),
-REM  then runs it locally. Your data and sessions stay on your PC:
+REM  FlowScope - OPTIONAL auto launcher (lives on the LAN disk).
+REM  The usual way is to copy a FlowScope_<version> folder anywhere you
+REM  like. This launcher instead copies the newest version to
+REM  %LOCALAPPDATA%\FlowScope\app automatically and runs it. Your data and sessions stay on your PC:
 REM  %LOCALAPPDATA%\FlowScope  (not shared with others).
 REM
 REM  Paths are only used as !VAR! (delayed expansion) and inside quotes,
@@ -25,7 +26,7 @@ if exist "!TARGET!\FlowScope.exe" goto run
 echo [FlowScope] Copying version !VER! to this PC - first time or after an update, about a minute ...
 if not exist "!LOCAL!" mkdir "!LOCAL!"
 if exist "!TARGET!.partial" rmdir /s /q "!TARGET!.partial"
-robocopy "!SHARE!versions\!VER!" "!TARGET!.partial" /E /NFL /NDL /NJH /NJS /NP /R:2 /W:2
+robocopy "!SHARE!FlowScope_!VER!" "!TARGET!.partial" /E /NFL /NDL /NJH /NJS /NP /R:2 /W:2
 if errorlevel 8 goto copy_fail
 if not exist "!TARGET!.partial\FlowScope.exe" goto copy_fail
 REM Rename only after a complete copy, so a broken copy is never started.
@@ -49,7 +50,7 @@ exit /b 0
 
 :copy_fail
 echo [FlowScope] Could not copy from the LAN disk:
-echo   "!SHARE!versions\!VER!"
+echo   "!SHARE!FlowScope_!VER!"
 echo   Check that the LAN disk is reachable and try again.
 pause
 exit /b 1
