@@ -34,6 +34,7 @@ export function App() {
   // --- sessions -----------------------------------------------------------
   const [sessionOpen, setSessionOpen] = useState(false);
   const [apiOld, setApiOld] = useState<number | null>(null);
+  const [appVersion, setAppVersion] = useState("");
   const [restore, setRestore] = useState<{ state: PanelState; n: number } | null>(null);
   const [autoOffer, setAutoOffer] = useState<SessionInfo | null>(null);
   const panelRef = useRef<PanelState | null>(null);
@@ -123,6 +124,7 @@ export function App() {
       .then((h) => {
         setBackendOk(true);
         if ((h.api_version ?? 0) !== API_VERSION) setApiOld(h.api_version ?? 0);
+        if (h.version) setAppVersion(h.version);
         if (h.samples > 0) refresh();
         api.sessions().then((l) => {
           const a = l.find((s) => s.name === "_autosave");
@@ -224,6 +226,7 @@ export function App() {
           <span className="title-text">{appTitleParts().text}</span>
           {appTitleParts().emoji && <span className="title-emoji">{appTitleParts().emoji}</span>}
         </h1>
+        {appVersion && <span className="muted app-version">v{appVersion}</span>}
         <div className="load-bar">
           <input
             type="text"

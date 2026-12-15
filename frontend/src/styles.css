@@ -594,3 +594,4 @@ button.seg.active.warn { background: #b7791f; border-color: #b7791f; }
   background: #1a1d24; border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.5);
 }
 .wide-edit { width: 180px; }
+.app-version { font-size: 11px; }

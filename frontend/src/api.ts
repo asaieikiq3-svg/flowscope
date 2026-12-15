@@ -150,7 +150,7 @@ export interface PlotRequest {
 }
 
 export const api = {
-  async health(): Promise<{ status: string; samples: number; api_version?: number }> {
+  async health(): Promise<{ status: string; samples: number; api_version?: number; version?: string }> {
     return jsonOrThrow(await fetch("/api/health"));
   },
 

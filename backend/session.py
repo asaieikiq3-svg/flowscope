@@ -2,8 +2,12 @@
 
 A session file holds the data side (which folders/files were loaded, group /
 subgroup per sample, marker names; see Store.snapshot) plus an opaque ``ui``
-object from the frontend (plots, gates, layout). Files live in
-``<repo>/sessions/web/`` (git-ignored, next to the Streamlit sessions).
+object from the frontend (plots, gates, layout).
+
+Files live in the per-user data folder (%LOCALAPPDATA%\FlowScope\sessions,
+see backend/paths.py): private to each user on each PC, never on the LAN disk
+and kept when the app is updated. Sessions of older versions (repo
+sessions/web) are copied there once.
 """
 
 from __future__ import annotations
@@ -15,7 +19,28 @@ from typing import Optional
 
 from .store import STORE
 
-SESSIONS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sessions", "web")
+from .paths import data_dir, legacy_sessions_dir
+
+_migrated = False
+
+
+def sessions_dir() -> str:
+    """Per-user session folder (created on demand; old sessions copied once)."""
+    global _migrated
+    d = data_dir("sessions")
+    if not _migrated:
+        _migrated = True
+        old = legacy_sessions_dir()
+        if os.path.isdir(old):
+            import shutil
+
+            for fn in os.listdir(old):
+                if fn.endswith(".json") and not os.path.exists(os.path.join(d, fn)):
+                    try:
+                        shutil.copy2(os.path.join(old, fn), os.path.join(d, fn))
+                    except OSError:
+                        pass
+    return d
 AUTOSAVE = "_autosave"
 VERSION = 1
 
@@ -26,8 +51,7 @@ def _safe(name: str) -> str:
 
 
 def _path(name: str) -> str:
-    os.makedirs(SESSIONS_DIR, exist_ok=True)
-    return os.path.join(SESSIONS_DIR, f"{_safe(name)}.json")
+    return os.path.join(sessions_dir(), f"{_safe(name)}.json")
 
 
 _rotated = False
@@ -60,13 +84,12 @@ def save(name: str, ui: dict) -> dict:
 
 
 def list_sessions() -> list[dict]:
-    if not os.path.isdir(SESSIONS_DIR):
-        return []
+    folder = sessions_dir()
     out = []
-    for fn in os.listdir(SESSIONS_DIR):
+    for fn in os.listdir(folder):
         if not fn.endswith(".json"):
             continue
-        p = os.path.join(SESSIONS_DIR, fn)
+        p = os.path.join(folder, fn)
         try:
             with open(p, encoding="utf-8") as fh:
                 d = json.load(fh)

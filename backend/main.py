@@ -41,7 +41,9 @@ app = FastAPI(title="FlowScope API", version="0.1.0")
 # Bump together with frontend/src/api.ts API_VERSION when the API changes.
 API_VERSION = 50
 
-ERROR_LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "flowscope_api_errors.log")
+from .paths import app_version, data_dir, resource_root
+
+ERROR_LOG = os.path.join(data_dir("logs"), "api_errors.log")
 
 
 @app.exception_handler(Exception)
@@ -216,6 +218,7 @@ def health() -> dict:
     # restarted after an update (old backend + new frontend = odd errors).
     return {
         "status": "ok", "samples": len(STORE.samples), "api_version": API_VERSION,
+        "app": "FlowScope", "version": app_version(),
         "data_mb": round(STORE.data_bytes() / 2**20), "cache_mb": round(STORE.cache_bytes() / 2**20),
     }
 
@@ -1119,7 +1122,7 @@ def export(req: ExportRequest) -> Response:
 # is still used instead.
 # --------------------------------------------------------------------------
 
-_DIST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend", "dist")
+_DIST = os.path.join(resource_root(), "frontend", "dist")
 if os.path.isfile(os.path.join(_DIST, "index.html")):
     from fastapi.staticfiles import StaticFiles
 

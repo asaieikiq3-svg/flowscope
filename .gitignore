@@ -22,3 +22,7 @@ flowscope_api_errors.log
 # Built frontend (made by FlowScope.bat)
 frontend/dist/
 frontend/node_modules/
+
+# exe build output
+build/
+lan_target.txt
