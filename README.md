@@ -7,6 +7,23 @@ FCS ファイル（および Attune `.atx` エクスポート）を読み込み�
 > **ローカル実行前提**: ファイルのアップロード不要。自分の PC で起動し、PC 上の
 > ファイルを直接読み込みます。
 
+## はじめかた（Windows・新しい画面）
+
+1. 次の2つをインストールします（どちらも初回だけ）。
+   - **Python 3.11**: https://www.python.org/downloads/ （インストール時に「Add python.exe to PATH」にチェック）
+   - **Node.js（LTS）**: https://nodejs.org/ （画面のビルドに使います）
+2. このリポジトリを取得します。Git を使う場合:
+   `git clone https://github.com/asaieikiq3-svg/flowscope.git`
+   （Git がなければ GitHub の「Code → Download ZIP」で展開しても動きます。その場合 `update_flowscope.bat` は使えません）
+3. フォルダの中の **`FlowScope.bat` をダブルクリック**します。
+   - 初回は Python パッケージのインストールと画面のビルドで数分かかります。2回目からはすぐ起動します。
+   - ブラウザで `http://127.0.0.1:8000` が自動で開きます。
+   - 止めるときは、タスクバーの「FlowScope API」ウィンドウを閉じます。
+4. 更新するときは `update_flowscope.bat` → `FlowScope.bat` の順にダブルクリックします。
+
+> 開発用には従来どおり `_run_api.bat` + `_run_web.bat`（http://localhost:5173）も使えます。
+> 下の Streamlit 版（`start_flowscope.bat`）は旧バージョンです。
+
 ## 主な機能
 
 - **入力**: FCS 3.0 / 3.1 / 3.2、Attune `.atx`（アーカイブ内の FCS を自動展開）

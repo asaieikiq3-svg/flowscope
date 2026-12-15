@@ -18,3 +18,7 @@ sessions/
 # OS
 .DS_Store
 flowscope_api_errors.log
+
+# Built frontend (made by FlowScope.bat)
+frontend/dist/
+frontend/node_modules/

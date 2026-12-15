@@ -1110,3 +1110,17 @@ def export(req: ExportRequest) -> Response:
         media_type=_MIME[req.fmt],
         headers={"Content-Disposition": f'attachment; filename="flowscope_plot.{req.fmt}"'},
     )
+
+
+# --------------------------------------------------------------------------
+# Built frontend (frontend/dist) served by this API, so the whole app runs
+# from ONE process at http://127.0.0.1:8000 (FlowScope.bat builds it).
+# Mounted last, after every /api route. During development Vite (port 5173)
+# is still used instead.
+# --------------------------------------------------------------------------
+
+_DIST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend", "dist")
+if os.path.isfile(os.path.join(_DIST, "index.html")):
+    from fastapi.staticfiles import StaticFiles
+
+    app.mount("/", StaticFiles(directory=_DIST, html=True), name="frontend")
