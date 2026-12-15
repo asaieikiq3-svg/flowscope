@@ -37,7 +37,7 @@ from .store import STORE
 app = FastAPI(title="FlowScope API", version="0.1.0")
 
 # Bump together with frontend/src/api.ts API_VERSION when the API changes.
-API_VERSION = 44
+API_VERSION = 45
 
 ERROR_LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "flowscope_api_errors.log")
 
@@ -209,7 +209,10 @@ class GateStatsResponse(BaseModel):
 def health() -> dict:
     # api_version lets the frontend detect an API window that was not
     # restarted after an update (old backend + new frontend = odd errors).
-    return {"status": "ok", "samples": len(STORE.samples), "api_version": API_VERSION}
+    return {
+        "status": "ok", "samples": len(STORE.samples), "api_version": API_VERSION,
+        "data_mb": round(STORE.data_bytes() / 2**20), "cache_mb": round(STORE.cache_bytes() / 2**20),
+    }
 
 
 @app.post("/api/load", response_model=LoadResponse)
