@@ -1,8 +1,8 @@
 @echo off
 REM ============================================================
-REM  FlowScope updater — double-click to fetch the latest code
-REM  from GitHub and (re)install dependencies.
-REM  Use this after a pull request is merged on GitHub.
+REM  FlowScope updater - double-click to fetch the latest code
+REM  from GitHub. Then start the app with FlowScope.bat, which
+REM  installs new packages and rebuilds the web screen as needed.
 REM ============================================================
 
 cd /d "%~dp0"
@@ -14,18 +14,9 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-
-if exist ".venv\Scripts\activate.bat" (
-    call ".venv\Scripts\activate.bat"
-) else (
-    echo [FlowScope] Creating virtual environment ".venv"...
-    python -m venv .venv
-    call ".venv\Scripts\activate.bat"
-)
-
-echo [FlowScope] Installing / updating dependencies...
-pip install -r requirements.txt
+git log --oneline -1
 
 echo.
-echo [FlowScope] Up to date. You can now double-click start_flowscope.bat to run the app.
+echo [FlowScope] Up to date. Close the running app (the "FlowScope API" window),
+echo [FlowScope] then double-click FlowScope.bat to start the new version.
 pause
