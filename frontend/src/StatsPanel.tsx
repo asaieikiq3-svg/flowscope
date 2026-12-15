@@ -10,7 +10,10 @@ import { ChannelPicker } from "./ChannelPicker";
 import { type Gate, nOverrides, resolveChain } from "./gates";
 import { colorAt, colorsFor, PaletteEditor, usePalette } from "./palette";
 import { GroupSelectorControls, useGroupSelection } from "./groupSelect";
-import { CHART_KINDS, type ChartKind, ERR_KINDS, type ErrKind, StatsChart } from "./statsChart";
+import {
+  CHART_KINDS, type ChartKind, DEFAULT_STYLE, ERR_KINDS, type ErrKind, type MarkerStyle, SHAPES, type Shape, StatsChart,
+} from "./statsChart";
+import { ColorButton } from "./palette";
 
 // Collapsible numbered section, so the many options stay readable.
 function Section({ n, title, summary, children, defaultOpen = true }: {
@@ -84,7 +87,17 @@ function gatePath(gates: Gate[], g: Gate): string {
   return names.join(" › ");
 }
 
-export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: Gate[] }) {
+export function StatsPanel({
+  samples,
+  gates,
+  onPickSample,
+  activeId,
+}: {
+  samples: SampleMeta[];
+  gates: Gate[];
+  onPickSample?: (sampleId: string) => void;   // click a point -> open the sample in the plots
+  activeId?: string | null;
+}) {
   const [gateId, setGateId] = useState<string>("");
   const [metric, setMetric] = useState<StatsMetric>("percent_parent");
   const [channel, setChannel] = useState<string | null>(null);
@@ -105,6 +118,15 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
   const [range, setRange] = useState<[number, number] | null>(null);
   const [refLine, setRefLine] = useState(true);
   const [rangeOpen, setRangeOpen] = useState(false);
+  const [mstyle, setMstyle] = useState<MarkerStyle>(() => {
+    try { return { ...DEFAULT_STYLE, ...JSON.parse(localStorage.getItem("fs-stats-marker") ?? "{}") }; } catch { return DEFAULT_STYLE; }
+  });
+  useEffect(() => { localStorage.setItem("fs-stats-marker", JSON.stringify(mstyle)); }, [mstyle]);
+  const setStyle = (patch: Partial<MarkerStyle>) => setMstyle((s) => ({ ...s, ...patch }));
+  // Test design
+  const [testMode, setTestMode] = useState<"independent" | "mixed">("independent");
+  const [blockBy, setBlockBy] = useState<"origin" | "group" | "subgroup">("origin");
+  const [mixedLog, setMixedLog] = useState(true);
   const [sig, setSig] = useState<"off" | "stars" | "p">("stars");
   const [sigPairs, setSigPairs] = useState<"all" | "vs_first">("all");
   const [sigOnly, setSigOnly] = useState(false);
@@ -142,6 +164,18 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
     horizontal,
     value_range: range ?? undefined,
     ref_line: norm !== "none" && refLine ? REF_LEVEL[norm] : undefined,
+    test_mode: testMode,
+    block_by: blockBy,
+    mixed_log: mixedLog,
+    point_size: mstyle.pointSize,
+    point_shape: mstyle.pointShape,
+    point_fill: mstyle.pointFill,
+    point_color: mstyle.pointColor,
+    point_alpha: mstyle.pointAlpha,
+    mean_marker: mstyle.meanMarker,
+    mean_size: mstyle.meanSize,
+    mean_shape: mstyle.meanShape,
+    mean_color: mstyle.meanColor,
     colors: colorsFor(colors, groups.length),
     parametric,
     equal_var: equalVar,
@@ -297,9 +331,35 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
       </div>
       </Section>
 
-      <Section n={4} title="Test" summary={`${parametric ? "Parametric" : "Non-parametric"}${cmp ? ` · ${cmp.test} p=${fmtP(cmp.p_value)}` : ""}`}>
-
+      <Section n={4} title="Test" summary={`${testMode === "mixed" ? "Mixed model" : parametric ? "Parametric" : "Non-parametric"}${cmp ? ` · p=${fmtP(cmp.p_value)}` : ""}`}>
       <div className="stats-controls">
+        <span className="muted">Design</span>
+        <div className="param-buttons">
+          <button className={testMode === "independent" ? "seg active" : "seg"} onClick={() => setTestMode("independent")}
+            title="t-test / Mann-Whitney / ANOVA / Kruskal-Wallis on independent samples">independent groups</button>
+          <button className={testMode === "mixed" ? "seg active" : "seg"} onClick={() => setTestMode("mixed")}
+            title="Linear mixed model: group = fixed effect, each experiment (block) = random intercept. Corrects day-to-day shifts such as Control drift between replicates.">
+            mixed model (blocks)
+          </button>
+        </div>
+        {testMode === "mixed" && (
+          <>
+            <span className="muted">block =</span>
+            <select value={blockBy} onChange={(e) => setBlockBy(e.target.value as "origin" | "group" | "subgroup")}>
+              <option value="origin">folder (experiment day)</option>
+              <option value="group">group</option>
+              <option value="subgroup">subgroup</option>
+            </select>
+            <label className="export-check" title="Fit on log values: effects become fold changes (recommended for MFI)">
+              <input type="checkbox" checked={mixedLog} onChange={(e) => setMixedLog(e.target.checked)} /> log scale (fold change)
+            </label>
+          </>
+        )}
+      </div>
+      {testMode === "mixed" && norm !== "none" && (
+        <div className="muted">Tip: the mixed model already removes day-to-day shifts; it is usually run on raw values (Normalize = off).</div>
+      )}
+      {testMode === "independent" && <div className="stats-controls">
         <div className="param-buttons">
           <button className={parametric ? "seg active" : "seg"} onClick={() => setParametric(true)}>Parametric</button>
           <button className={!parametric ? "seg active" : "seg"} onClick={() => setParametric(false)}>Non-parametric</button>
@@ -310,7 +370,7 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
             equal variance
           </label>
         )}
-      </div>
+      </div>}
       </Section>
 
       <Section n={5} title="Graph" summary={`${CHART_KINDS.find((c) => c.id === chartKind)?.label} · ${horizontal ? "horizontal" : "vertical"}`}>
@@ -368,6 +428,37 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
       </div>
 
       <PaletteEditor colors={colors} onChange={setColors} labels={groups} />
+      <div className="stats-controls marker-row">
+        <span className="muted">Points</span>
+        <ShapeSelect value={mstyle.pointShape} onChange={(v) => setStyle({ pointShape: v })} />
+        <select value={mstyle.pointFill} onChange={(e) => setStyle({ pointFill: e.target.value as "filled" | "hollow" })}>
+          <option value="filled">filled</option>
+          <option value="hollow">hollow</option>
+        </select>
+        <span className="muted">size</span>
+        <input type="range" min={1} max={8} step={0.5} value={mstyle.pointSize} onChange={(e) => setStyle({ pointSize: Number(e.target.value) })} />
+        <span className="muted">opacity</span>
+        <input type="range" min={0.2} max={1} step={0.05} value={mstyle.pointAlpha} onChange={(e) => setStyle({ pointAlpha: Number(e.target.value) })} />
+        <ColorModeSelect value={mstyle.pointColor} onChange={(v) => setStyle({ pointColor: v })} auto={false} />
+      </div>
+      <div className="stats-controls marker-row">
+        <span className="muted">Mean</span>
+        <select value={mstyle.meanMarker} onChange={(e) => setStyle({ meanMarker: e.target.value as MarkerStyle["meanMarker"] })}>
+          <option value="line">line</option>
+          <option value="dot">dot</option>
+          <option value="both">line + dot</option>
+          <option value="none">none</option>
+        </select>
+        {(mstyle.meanMarker === "dot" || mstyle.meanMarker === "both") && (
+          <>
+            <ShapeSelect value={mstyle.meanShape} onChange={(v) => setStyle({ meanShape: v })} />
+            <span className="muted">size</span>
+            <input type="range" min={2} max={10} step={0.5} value={mstyle.meanSize} onChange={(e) => setStyle({ meanSize: Number(e.target.value) })} />
+          </>
+        )}
+        <ColorModeSelect value={mstyle.meanColor} onChange={(v) => setStyle({ meanColor: v })} auto />
+        <button className="link-btn" onClick={() => setMstyle(DEFAULT_STYLE)}>reset style</button>
+      </div>
       </Section>
 
       {res && needsChannel && (res.channel_labels?.length ?? 0) > 1 && (
@@ -406,10 +497,12 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
               sig={sig}
               colors={colors}
               opt={{
-                kind: chartKind, err: errKind, points: showPts, horizontal, range,
+                kind: chartKind, err: errKind, points: showPts, horizontal, range, style: mstyle,
                 refLine: norm !== "none" && refLine ? REF_LEVEL[norm] : null,
               }}
               onValueAxisClick={() => setRangeOpen(true)}
+              onPointClick={onPickSample}
+              activeId={activeId}
             />
           </div>
           <div className="stats-right">
@@ -438,11 +531,13 @@ export function StatsPanel({ samples, gates }: { samples: SampleMeta[]; gates: G
               <>
                 <div className="muted stats-sub">Post-hoc: {cmp.posthoc.method}</div>
                 <table className="mgr-table">
-                  <thead><tr><th>A</th><th>B</th><th>p-adj</th><th></th></tr></thead>
+                  <thead><tr><th>A</th><th>B</th>{cmp.posthoc.pairs.some((p) => p.estimate != null) && <th>Estimate</th>}<th>p-adj</th><th></th></tr></thead>
                   <tbody>
                     {cmp.posthoc.pairs.map((p) => (
                       <tr key={`${p.a}|${p.b}`}>
-                        <td>{p.a}</td><td>{p.b}</td><td>{fmtP(p.p)}</td>
+                        <td>{p.a}</td><td>{p.b}</td>
+                        {cmp.posthoc!.pairs.some((x) => x.estimate != null) && <td>{fmt(p.estimate, 3)}</td>}
+                        <td>{fmtP(p.p)}</td>
                         <td className={p.p != null && p.p < 0.05 ? "sig" : "muted"}>{stars(p.p)}</td>
                       </tr>
                     ))}
@@ -538,5 +633,31 @@ function AxisRangeEditor({
       <button className="link-btn" onClick={onClose}>cancel</button>
       {err && <span className="range-err">{err}</span>}
     </div>
+  );
+}
+
+function ShapeSelect({ value, onChange }: { value: Shape; onChange: (v: Shape) => void }) {
+  const icon: Record<Shape, string> = { circle: "●", square: "■", triangle: "▲", diamond: "◆" };
+  return (
+    <span className="param-buttons">
+      {SHAPES.map((s) => (
+        <button key={s} title={s} className={value === s ? "seg icon active" : "seg icon"} onClick={() => onChange(s)}>{icon[s]}</button>
+      ))}
+    </span>
+  );
+}
+
+// "group" colour / auto / a custom colour (colour panel).
+function ColorModeSelect({ value, onChange, auto }: { value: string; onChange: (v: string) => void; auto: boolean }) {
+  const custom = value !== "group" && value !== "auto";
+  return (
+    <span className="color-mode">
+      <select value={custom ? "custom" : value} onChange={(e) => onChange(e.target.value === "custom" ? "#000000" : e.target.value)}>
+        {auto && <option value="auto">black / white</option>}
+        <option value="group">group colour</option>
+        <option value="custom">custom colour</option>
+      </select>
+      {custom && <ColorButton value={value} onChange={onChange} />}
+    </span>
   );
 }

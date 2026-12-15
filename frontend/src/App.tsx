@@ -317,6 +317,7 @@ export function App() {
             rev={labelsRev}
             restore={restore}
             onState={(s) => { panelRef.current = s; scheduleAutosave(); }}
+            onPickSample={pick}
           />
         </section>
       </div>

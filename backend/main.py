@@ -39,7 +39,7 @@ from .store import STORE
 app = FastAPI(title="FlowScope API", version="0.1.0")
 
 # Bump together with frontend/src/api.ts API_VERSION when the API changes.
-API_VERSION = 48
+API_VERSION = 49
 
 ERROR_LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "flowscope_api_errors.log")
 
@@ -652,6 +652,11 @@ class GroupStatsRequest(BaseModel):
     control_value: str = "Control"
     match_by: list[str] = ["origin", "group"]   # origin | group | subgroup
     exclude_controls: bool = True        # drop the Controls themselves (they become 1)
+    # Test: "independent" (t / Mann-Whitney / ANOVA / Kruskal-Wallis) or
+    # "mixed" (linear mixed model, random intercept per block, e.g. day).
+    test_mode: str = "independent"
+    block_by: str = "origin"             # origin (folder/day) | group | subgroup
+    mixed_log: bool = True               # fit on log values (fold changes)
     # Figure options (same as the on-screen chart)
     chart: str = "dot"                   # dot | bar | box | violin | line
     error_bar: str = "sem"               # sem | sd | ci95 | none
@@ -659,6 +664,15 @@ class GroupStatsRequest(BaseModel):
     horizontal: bool = False
     value_range: Optional[list[float]] = None
     ref_line: Optional[float] = None     # dashed line (Control level)
+    point_size: float = 3.0
+    point_shape: str = "circle"          # circle | square | triangle | diamond
+    point_fill: str = "filled"           # filled | hollow
+    point_color: str = "group"           # group | #rrggbb
+    point_alpha: float = 0.8
+    mean_marker: str = "line"            # line | dot | both | none
+    mean_size: float = 4.0
+    mean_shape: str = "circle"
+    mean_color: str = "auto"             # auto (black) | group | #rrggbb
     # Figure: significance brackets
     sig: str = "stars"                   # off | stars | p
     sig_pairs: str = "all"               # all | vs_first (each vs the first group)
@@ -706,6 +720,7 @@ def _group_stats(req: GroupStatsRequest) -> dict:
 
     rows: list[dict] = []
     values: dict[str, list[float]] = {}
+    blocks: dict[str, list[str]] = {}
     order: list[str] = []
     n_no_control = 0
     for sid in ids:
@@ -752,10 +767,23 @@ def _group_stats(req: GroupStatsRequest) -> dict:
             order.append(key)
         if r["value"] is not None:
             values.setdefault(key, []).append(r["value"])
+            blk = {"origin": s.origin or "—", "group": s.group or "ungrouped",
+                   "subgroup": s.subgroup or "—"}.get(req.block_by, s.origin or "—")
+            blocks.setdefault(key, []).append(blk)
+            r["block"] = blk
 
     if req.groups is not None:
         order = [g for g in req.groups if g in order]
     out = compare(values, req.parametric, req.equal_var, order)
+    if req.test_mode == "mixed" and out["comparison"] is not None:
+        from .stats import mixed_model
+
+        try:
+            out["comparison"] = mixed_model(values, blocks, list(out["data"].keys()), req.mixed_log,
+                                            req.sig_pairs)
+        except Exception as e:  # noqa: BLE001 - e.g. a singular fit, one block only
+            out["comparison"] = {"test": f"mixed model could not be fitted: {e}", "statistic": None,
+                                 "p_value": None, "normality": {}, "posthoc": None}
     label = METRICS[req.metric]
     # Same detector, different markers (different panels)? Report it.
     ch_labels: list[str] = []
@@ -834,6 +862,8 @@ def _group_stats_figure(req: GroupStatsRequest) -> Response:
         data, ylabel, chart=req.chart, error_bar=req.error_bar, show_points=req.show_points,
         horizontal=req.horizontal, value_range=req.value_range, ref_line=req.ref_line,
         colors=req.colors or None, brackets=res["brackets"], sig=req.sig,
+        style={k: getattr(req, k) for k in ("point_size", "point_shape", "point_fill", "point_color",
+                                            "point_alpha", "mean_marker", "mean_size", "mean_shape", "mean_color")},
     )
     buf = io.BytesIO()
     fig.savefig(buf, format=req.fmt, dpi=600, bbox_inches="tight")
