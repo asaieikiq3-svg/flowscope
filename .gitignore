@@ -17,3 +17,4 @@ sessions/
 
 # OS
 .DS_Store
+flowscope_api_errors.log

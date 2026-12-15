@@ -37,7 +37,34 @@ from .store import STORE
 app = FastAPI(title="FlowScope API", version="0.1.0")
 
 # Bump together with frontend/src/api.ts API_VERSION when the API changes.
-API_VERSION = 43
+API_VERSION = 44
+
+ERROR_LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "flowscope_api_errors.log")
+
+
+@app.exception_handler(Exception)
+async def _report_errors(request: Request, exc: Exception):
+    """Unexpected errors: return the exception and where it happened (instead
+    of a bare "Internal Server Error"), print the traceback in the API window
+    and append it to flowscope_api_errors.log for bug reports."""
+    import traceback
+
+    from fastapi.responses import JSONResponse
+
+    tb = traceback.extract_tb(exc.__traceback__)
+    # Innermost frame from our own code (not from installed libraries).
+    where = next((f"{os.path.basename(f.filename)}:{f.lineno} in {f.name}"
+                  for f in reversed(tb)
+                  if "site-packages" not in f.filename and ("/backend/" in f.filename.replace("\\", "/")
+                                                            or "/flowscope/" in f.filename.replace("\\", "/"))), "")
+    full = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    print(f"[FlowScope API] {request.method} {request.url.path} failed:\n{full}", flush=True)
+    try:
+        with open(ERROR_LOG, "a", encoding="utf-8") as fh:
+            fh.write(f"--- {request.method} {request.url.path}\n{full}\n")
+    except OSError:
+        pass
+    return JSONResponse(status_code=500, content={"detail": f"{type(exc).__name__}: {exc} ({where})"})
 
 # Dev: allow the Vite dev server (and any localhost port) to call the API.
 app.add_middleware(
