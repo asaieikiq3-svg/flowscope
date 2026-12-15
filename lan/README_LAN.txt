@@ -1,18 +1,23 @@
-FlowScope (lab version)
+﻿FlowScope (lab version)                      日本語: README_ja.txt
 =======================
 
-Start:   double-click FlowScope.bat in this folder.
-         The first time (and after an update) it copies the app to your PC
-         (about a minute) and puts a "FlowScope" shortcut on your desktop.
-         Later starts are instant. The browser opens automatically.
+How to install
+  1. Copy the folder  FlowScope_<version>  (the highest number) to any
+     place on your PC, e.g. Documents or D:\Apps. Drag & drop is fine.
+  2. Open the copied folder and double-click  FlowScope.exe.
+     The browser opens automatically. (Tip: right-click FlowScope.exe ->
+     "Send to" -> "Desktop (create shortcut)".)
+  3. To quit, close the black FlowScope window.
 
-Quit:    close the black "FlowScope" window.
+Updates
+  When a newer FlowScope_<version> folder appears here, copy it the same
+  way and use it instead of the old one (you can delete the old folder).
+  Your sessions are kept. The version is shown next to the app name.
 
 Your work stays on YOUR PC and is not shared with others:
-  sessions, logs ...  %LOCALAPPDATA%\FlowScope
-  dropped files       %USERPROFILE%\FlowScope_uploads
+  sessions, logs   %LOCALAPPDATA%\FlowScope
+  dropped files    %USERPROFILE%\FlowScope_uploads
 
-Updates: nothing to do - the newest version is used the next time you start.
-         (Restart FlowScope to switch to a new version.)
-
-Do not edit the "versions" folder or latest.txt (maintainer only).
+Always copy the WHOLE folder: FlowScope.exe needs the _internal folder next to it.
+FlowScope.bat (optional) does the copying for you into %LOCALAPPDATA%\FlowScope\app.
+Do not edit latest.txt (maintainer only).
