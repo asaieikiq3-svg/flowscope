@@ -24,6 +24,7 @@ import {
   toBackendGate,
   effectiveShape,
 } from "./gates";
+import { T } from "./i18n";
 
 export interface PlotSpec {
   pid: number;
@@ -269,14 +270,14 @@ export function PlotCard({
 
   return (
     <div className="plot-card">
-      <div className="plot-card-header" title="Drag the header to reorder" {...headerDragProps}>
+      <div className="plot-card-header" title={T("Drag the header to reorder")} {...headerDragProps}>
         <span className="drag-handle">⠿</span>
         <span className="plot-card-title">
           {plotNo ? <span className="plot-no">#{plotNo}</span> : null}
           {kind === "density" ? "Density" : "Histogram"}
           {sample ? ` · ${sample.name}` : ""}
           {parentGateId && (
-            <span className="parent-badge" title="Gated on">
+            <span className="parent-badge" title={T("Gated on")}>
               ↳ {gates.find((g) => g.id === parentGateId)?.name ?? "?"}
             </span>
           )}
@@ -284,7 +285,7 @@ export function PlotCard({
         {spec.view && (
           <button
             className="icon-btn"
-            title="Reset zoom (or double-click the plot)"
+            title={T("Reset zoom (or double-click the plot)")}
             onClick={() => onChange({ view: null })}
           >
             ⤢
@@ -297,8 +298,8 @@ export function PlotCard({
         >
           ✏️
         </button>
-        <button className="icon-btn" title="Settings" onClick={() => setOpen(!open)}>⚙</button>
-        <button className="icon-btn danger" title="Delete" onClick={onDelete}>🗑</button>
+        <button className="icon-btn" title={T("Settings ")} onClick={() => setOpen(!open)}>⚙</button>
+        <button className="icon-btn danger" title={T("Delete")} onClick={onDelete}>🗑</button>
       </div>
 
       {/* Compact controls. Channels are picked by clicking the axis labels. */}
@@ -311,17 +312,17 @@ export function PlotCard({
             onChange={(sid) => onChange({ sampleId: sid })}
           />
           <select
-            title="Parent gate (population to plot)"
+            title={T("Parent gate (population to plot)")}
             value={parentGateId ?? ""}
             onChange={(e) => onChange({ parentGateId: e.target.value || null })}
           >
-            <option value="">All events</option>
+            <option value="">{T("All events")}</option>
             {parentOptions.map((g) => (
               <option key={g.id} value={g.id}>↳ {g.name}</option>
             ))}
           </select>
           <select
-            title="Transform"
+            title={T("Transform")}
             value={transform}
             onChange={(e) => onChange({ transform: e.target.value, view: null })}
           >
@@ -331,11 +332,11 @@ export function PlotCard({
           </select>
           {kind === "density" && (
             <>
-              <select title="Density plot style" value={spec.densityStyle ?? "pseudocolor"}
+              <select title={T("Density plot style")} value={spec.densityStyle ?? "pseudocolor"}
                 onChange={(e) => onChange({ densityStyle: e.target.value as DensityStyle })}>
-                {DENSITY_STYLES.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+                {DENSITY_STYLES.map((d) => <option key={d.id} value={d.id}>{T(d.label)}</option>)}
               </select>
-              <select title="Colour map" value={spec.cmap ?? "viridis"}
+              <select title={T("Colour map")} value={spec.cmap ?? "viridis"}
                 onChange={(e) => onChange({ cmap: e.target.value as Colormap })}>
                 {COLORMAPS.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
@@ -361,7 +362,7 @@ export function PlotCard({
 
       <div className="plot-area">
         {err && <div className="banner error">Error: {err}</div>}
-        {!data && busy && <p className="muted">Rendering…</p>}
+        {!data && busy && <p className="muted">{T("Rendering…")}</p>}
 
         {data && editing && (
           <div className="gate-hint muted">
@@ -419,7 +420,7 @@ export function PlotCard({
               )}
             </ZoomPanLayer>
 
-            {busy && <span className="plot-busy">updating…</span>}
+            {busy && <span className="plot-busy">{T("updating…")}</span>}
 
             {axisMenu && (
               <AxisMenu
@@ -455,22 +456,22 @@ export function PlotCard({
         {data && (
           <p
             className="muted plot-footer"
-            title="Scroll to zoom, drag to pan, double-click to reset. Click the tick labels to type a range, the axis title to change channel."
+            title={T("Scroll to zoom, drag to pan, double-click to reset. Click the tick labels to type a range, the axis title to change channel.")}
           >
             {data.n.toLocaleString()} events
             {data.kind === "histogram" && (data.n_below ?? 0) > 0 && (
-              <span title="Events left of the visible range (e.g. ~0 / negative values). An open-ended gate includes them.">
+              <span title={T("Events left of the visible range (e.g. ~0 / negative values). An open-ended gate includes them.")}>
                 {" "}· ◀ {data.n_below!.toLocaleString()} off-scale low
               </span>
             )}
             {data.kind === "histogram" && (data.n_above ?? 0) > 0 && (
-              <span title="Events right of the visible range.">
+              <span title={T("Events right of the visible range.")}>
                 {" "}· {data.n_above!.toLocaleString()} off-scale high ▶
               </span>
             )}
             {spec.view ? " · zoomed" : ""}
             {data.kind === "histogram" && data.median != null && (
-              <span className="pop-mfi" title="MFI of the plotted population (inside the parent gates), raw values">
+              <span className="pop-mfi" title={T("MFI of the plotted population (inside the parent gates), raw values")}>
                 {" "}· MFI med <b>{fmtMfi(data.median)}</b>
                 {data.geo_mean != null && <> / geo <b>{fmtMfi(data.geo_mean)}</b></>}
               </span>
@@ -495,15 +496,15 @@ export function PlotCard({
                   className="gate-name-edit"
                   value={ownGate.name}
                   onChange={(e) => onRenameGate(ownGate.id, e.target.value)}
-                  title="Rename this gate"
+                  title={T("Rename this gate")}
                 />
               )}
               <span>
                 <b>{stats.percent.toFixed(2)}%</b>{" "}
                 <span className="muted">({stats.n_in.toLocaleString()} / {stats.n_parent.toLocaleString()})</span>
               </span>
-              <button className="link-btn" title="Open a new plot gated on this population" onClick={onCreateChild}>
-                ↳ child
+              <button className="link-btn" title={T("Open a new plot gated on this population")} onClick={onCreateChild}>
+                {T("↳ child")}
               </button>
               <button className="link-btn" onClick={() => setShowMfi(!showMfi)}>
                 {showMfi ? "▾" : "▸"} MFI
@@ -513,25 +514,25 @@ export function PlotCard({
               <div className="gate-stat-line per-sample-line">
                 {hasOverride ? (
                   <>
-                    <span className="adjusted-badge" title="This sample uses its own range for this gate">* adjusted for this sample</span>
-                    <button className="link-btn" onClick={() => onResetSample?.(ownGate.id)} title="Use the common range again">↺ use common</button>
+                    <span className="adjusted-badge" title={T("This sample uses its own range for this gate")}>{T("* adjusted for this sample")}</span>
+                    <button className="link-btn" onClick={() => onResetSample?.(ownGate.id)} title={T("Use the common range again")}>{T("↺ use common")}</button>
                     <button className="link-btn" onClick={() => {
                       if (window.confirm(`Use this sample's ${ownGate.name} range for ALL samples (clears every per-sample adjustment of this gate)?`)) onApplyToAll?.(ownGate.id);
-                    }} title="Make this range the common range">⇪ apply to all samples</button>
+                    }} title={T("Make this range the common range")}>{T("⇪ apply to all samples")}</button>
                   </>
                 ) : (
-                  <span className="muted">Common range · edits now adjust only this sample</span>
+                  <span className="muted">{T("Common range · edits now adjust only this sample")}</span>
                 )}
               </div>
             )}
             {showMfi && <table className="gate-stat-table">
               <thead>
-                <tr><th>Channel</th><th>Median</th><th>Geo-mean</th></tr>
+                <tr><th>{T("Channel")}</th><th>{T("Median")}</th><th>{T("Geo-mean")}</th></tr>
               </thead>
               <tbody>
                 {stats.channel_stats.map((c) => (
                   <tr key={c.channel}>
-                    <td>{c.label}</td>
+                    <td>{T(c.label)}</td>
                     <td>{c.median != null ? c.median.toFixed(1) : "—"}</td>
                     <td>{c.geo_mean != null ? c.geo_mean.toFixed(1) : "—"}</td>
                   </tr>
@@ -610,7 +611,7 @@ function ExportControls({
       {open && (
         <div className="export-body">
           <div className="export-row">
-            <label className="muted">Format</label>
+            <label className="muted">{T("Format")}</label>
             <select value={fmt} onChange={(e) => setFmt(e.target.value)}>
               {["pdf", "svg", "png", "tiff"].map((f) => (
                 <option key={f} value={f}>{f.toUpperCase()}</option>
@@ -619,16 +620,16 @@ function ExportControls({
           </div>
           <label className="export-check">
             <input type="checkbox" checked={axisLabels} onChange={(e) => setAxisLabels(e.target.checked)} />
-            Axis labels
+            {T("Axis labels")}
           </label>
           <label className="export-check">
             <input type="checkbox" checked={count} onChange={(e) => setCount(e.target.checked)} />
-            Count / colorbar label
+            {T("Count / colorbar label")}
           </label>
           {ownGate && (
             <label className="export-check">
               <input type="checkbox" checked={withGate} onChange={(e) => setWithGate(e.target.checked)} />
-              Draw gate outline
+              {T("Draw gate outline")}
             </label>
           )}
           <button className="seg" onClick={download} disabled={busy}>
@@ -682,9 +683,9 @@ function AxisMenu({
     <div ref={ref} className={`axis-menu axis-menu-${axis}`}>
       <div className="axis-menu-head">
         <span>{axis === "x" ? "X axis" : "Y axis"}</span>
-        <button className="icon-btn" title="Close" onClick={onClose}>✕</button>
+        <button className="icon-btn" title={T("Close")} onClick={onClose}>✕</button>
       </div>
-      <ChannelPicker sampleId={sampleId} label="Channel" value={value} onChange={onPick} />
+      <ChannelPicker sampleId={sampleId} label={T("Channel")} value={value} onChange={onPick} />
     </div>
   );
 }
@@ -778,7 +779,7 @@ function RangeMenu({
     <div ref={ref} className={`axis-menu range-menu range-menu-${axis}`}>
       <div className="axis-menu-head">
         <span>{axis.toUpperCase()} range{raw ? "" : ` (${transform} units)`}</span>
-        <button className="icon-btn" title="Close" onClick={onClose}>✕</button>
+        <button className="icon-btn" title={T("Close")} onClick={onClose}>✕</button>
       </div>
       <div className="range-inputs" onKeyDown={(e) => { if (e.key === "Enter") apply(); }}>
         <input value={lo} onChange={(e) => setLo(e.target.value)} autoFocus aria-label="Minimum" />
@@ -796,8 +797,8 @@ function RangeMenu({
       )}
       {err && <div className="range-err">{err}</div>}
       <div className="range-actions">
-        <button className="link-btn" title="Back to the default range" onClick={() => { onApply(null); onClose(); }}>Reset</button>
-        <button className="seg active" onClick={apply}>Apply</button>
+        <button className="link-btn" title={T("Back to the default range")} onClick={() => { onApply(null); onClose(); }}>{T("Reset")}</button>
+        <button className="seg active" onClick={apply}>{T("Apply")}</button>
       </div>
     </div>
   );
@@ -830,8 +831,8 @@ function SampleSelect({
   };
   return (
     <div className="sample-select">
-      <button className="seg icon" title="Previous sample" onClick={() => step(-1)}>◀</button>
-      <select className="ctl-sample" title="Sample" value={value} onChange={(e) => onChange(e.target.value)}>
+      <button className="seg icon" title={T("Previous sample")} onClick={() => step(-1)}>◀</button>
+      <select className="ctl-sample" title={T("Sample")} value={value} onChange={(e) => onChange(e.target.value)}>
         {[...sections.entries()].map(([key, items]) => (
           <optgroup key={key} label={key}>
             {items.map((s) => (
@@ -842,7 +843,7 @@ function SampleSelect({
           </optgroup>
         ))}
       </select>
-      <button className="seg icon" title="Next sample" onClick={() => step(1)}>▶</button>
+      <button className="seg icon" title={T("Next sample")} onClick={() => step(1)}>▶</button>
     </div>
   );
 }

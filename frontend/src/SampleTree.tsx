@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { SampleMeta } from "./api";
+import { T } from "./i18n";
 
 // Sample browser (left sidebar): search box, ◀ ▶ stepping, and a collapsible
 // Origin (folder / .atx) -> Group -> sample tree. Clicking a sample shows it in
@@ -24,7 +25,7 @@ export function SampleTree({
   const [query, setQuery] = useState("");
 
   if (samples.length === 0) {
-    return <p className="muted">No samples loaded yet.</p>;
+    return <p className="muted">{T("No samples loaded yet.")}</p>;
   }
 
   const visible = samples.filter((s) => matchesQuery(s, query));
@@ -62,12 +63,12 @@ export function SampleTree({
       <div className="browser-search">
         <input
           type="text"
-          placeholder="Search name / group / folder"
+          placeholder={T("Search name / group / folder")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <button className="seg icon" title="Previous sample (↑)" onClick={() => step(-1)}>▲</button>
-        <button className="seg icon" title="Next sample (↓)" onClick={() => step(1)}>▼</button>
+        <button className="seg icon" title={T("Previous sample (↑)")} onClick={() => step(-1)}>▲</button>
+        <button className="seg icon" title={T("Next sample (↓)")} onClick={() => step(1)}>▼</button>
       </div>
       <div className="muted browser-count">
         {visible.length === samples.length ? `${samples.length} samples` : `${visible.length} / ${samples.length} shown`}
@@ -77,7 +78,7 @@ export function SampleTree({
         {[...byOrigin.entries()].map(([origin, groups]) => (
           <OriginNode key={origin} origin={origin} groups={groups} activeId={activeId} onPick={onPick} />
         ))}
-        {visible.length === 0 && <p className="muted">No match.</p>}
+        {visible.length === 0 && <p className="muted">{T("No match.")}</p>}
       </div>
     </div>
   );

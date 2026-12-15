@@ -39,7 +39,7 @@ from .store import STORE
 app = FastAPI(title="FlowScope API", version="0.1.0")
 
 # Bump together with frontend/src/api.ts API_VERSION when the API changes.
-API_VERSION = 49
+API_VERSION = 50
 
 ERROR_LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "flowscope_api_errors.log")
 
@@ -94,6 +94,7 @@ class SampleMeta(BaseModel):
     id: str
     name: str
     origin: Optional[str]
+    rep: Optional[str] = None           # experiment / Rep (folders can share one)
     group: Optional[str]
     subgroup: Optional[str]
     n_events: int
@@ -373,6 +374,7 @@ def list_samples() -> list[SampleMeta]:
             subgroup=s.subgroup,
             n_events=s.n_events,
             n_channels=s.n_channels,
+            rep=STORE.rep_of(s),
         )
         for sid, s in STORE.samples.items()
     ]
@@ -416,6 +418,28 @@ def all_channels() -> ChannelsResponse:
     return ChannelsResponse(sample_id="*", detectors=detectors)
 
 
+class RepUpdate(BaseModel):
+    reps: dict[str, str]          # folder/.atx (origin) -> Rep label ("" = the folder itself)
+
+
+@app.get("/api/reps")
+def get_reps() -> dict:
+    """Folder -> experiment (Rep) mapping, for every loaded folder."""
+    origins = list(dict.fromkeys((s.origin or "—") for s in STORE.samples.values()))
+    return {o: STORE.rep_of_origin.get(o) or o for o in origins}
+
+
+@app.post("/api/reps")
+def set_reps(upd: RepUpdate) -> dict:
+    for o, r in upd.reps.items():
+        r = (r or "").strip()
+        if not r or r == o:
+            STORE.rep_of_origin.pop(o, None)
+        else:
+            STORE.rep_of_origin[o] = r
+    return get_reps()
+
+
 class AssignRequest(BaseModel):
     field: str                    # "group" | "subgroup"
     values: dict[str, str]        # sample id -> value
@@ -440,7 +464,7 @@ def set_group(sid: str, upd: GroupUpdate) -> SampleMeta:
         s.subgroup = upd.subgroup or None
     return SampleMeta(
         id=sid, name=s.name, origin=s.origin, group=s.group,
-        subgroup=s.subgroup, n_events=s.n_events, n_channels=s.n_channels,
+        subgroup=s.subgroup, n_events=s.n_events, n_channels=s.n_channels, rep=STORE.rep_of(s),
     )
 
 
@@ -650,12 +674,15 @@ class GroupStatsRequest(BaseModel):
     normalize: str = "none"              # none | ratio | percent | diff | log2
     control_field: str = "subgroup"      # which label marks the Control
     control_value: str = "Control"
-    match_by: list[str] = ["origin", "group"]   # origin | group | subgroup
+    match_by: list[str] = ["rep", "group"]      # rep | group | subgroup
+    # Several samples of the same compared group in the same Rep (technical
+    # replicates) are averaged into ONE value per Rep before testing.
+    average_replicates: bool = True
     exclude_controls: bool = True        # drop the Controls themselves (they become 1)
     # Test: "independent" (t / Mann-Whitney / ANOVA / Kruskal-Wallis) or
     # "mixed" (linear mixed model, random intercept per block, e.g. day).
     test_mode: str = "independent"
-    block_by: str = "origin"             # origin (folder/day) | group | subgroup
+    block_by: str = "rep"                # rep (experiment) | group | subgroup
     mixed_log: bool = True               # fit on log values (fold changes)
     # Figure options (same as the on-screen chart)
     chart: str = "dot"                   # dot | bar | box | violin | line
@@ -698,7 +725,7 @@ def _group_stats(req: GroupStatsRequest) -> dict:
 
     norm = req.normalize if req.normalize in ("ratio", "percent", "diff", "log2") else "none"
     is_ctrl = (lambda s: ((s.group if req.control_field == "group" else s.subgroup) or "") == req.control_value)
-    match_by = [m for m in req.match_by if m in ("origin", "group", "subgroup") and m != req.control_field]
+    match_by = [m for m in req.match_by if m in ("rep", "origin", "group", "subgroup") and m != req.control_field]
     cache: dict[str, dict] = {}
 
     def row_for(sid: str) -> dict:
@@ -767,13 +794,46 @@ def _group_stats(req: GroupStatsRequest) -> dict:
             order.append(key)
         if r["value"] is not None:
             values.setdefault(key, []).append(r["value"])
-            blk = {"origin": s.origin or "—", "group": s.group or "ungrouped",
-                   "subgroup": s.subgroup or "—"}.get(req.block_by, s.origin or "—")
+            blk = {"group": s.group or "ungrouped", "subgroup": s.subgroup or "—"}.get(
+                req.block_by, STORE.rep_of(s))
             blocks.setdefault(key, []).append(blk)
             r["block"] = blk
+            r["rep"] = STORE.rep_of(s)
 
     if req.groups is not None:
         order = [g for g in req.groups if g in order]
+
+    # Statistical units: one value per (group, Rep). Technical replicates are
+    # averaged (geometric mean when the mixed model works on log values).
+    import numpy as np
+
+    points: list[dict] = []
+    geo = req.test_mode == "mixed" and req.mixed_log
+    if req.average_replicates:
+        units: dict[tuple, list[dict]] = {}
+        for r in rows:
+            if r.get("value") is None or r.get("error"):
+                continue
+            units.setdefault((r["group"], r.get("rep") or r.get("origin") or "—"), []).append(r)
+        values, blocks = {}, {}
+        for (g, rep), rs in units.items():
+            vs = [float(x["value"]) for x in rs]
+            if geo and all(v > 0 for v in vs):
+                v = float(np.exp(np.mean(np.log(vs))))
+            else:
+                v = float(np.mean(vs))
+            values.setdefault(g, []).append(v)
+            blocks.setdefault(g, []).append(rep if req.block_by == "rep" else rs[0].get("block", rep))
+            points.append({
+                "sample_id": rs[0]["sample_id"], "sample_ids": [x["sample_id"] for x in rs],
+                "name": rs[0]["name"] if len(rs) == 1 else f"{rs[0]['name']} (mean of {len(rs)})",
+                "names": [x["name"] for x in rs], "group": g, "origin": rep, "rep": rep,
+                "value": v, "n_avg": len(rs),
+                "raw_value": rs[0].get("raw_value") if len(rs) == 1 else None,
+                "control_value": rs[0].get("control_value"),
+                "n_gate": rs[0].get("n_gate") if len(rs) == 1 else None,
+            })
+    n_averaged = sum(1 for p in points if p["n_avg"] > 1)
     out = compare(values, req.parametric, req.equal_var, order)
     if req.test_mode == "mixed" and out["comparison"] is not None:
         from .stats import mixed_model
@@ -811,6 +871,8 @@ def _group_stats(req: GroupStatsRequest) -> dict:
         "brackets": brackets,
         "channel_labels": ch_labels,
         "n_no_control": n_no_control,
+        "points": points or None,          # one per (group, Rep) when averaging
+        "n_averaged": n_averaged,
         "_data": out["data"],
     }
 

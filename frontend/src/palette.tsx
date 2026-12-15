@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { T } from "./i18n";
 
 // Figure colour palettes: presets + per-series custom colours, remembered in
 // the browser (localStorage) per use ("overlay", "stats").
@@ -110,11 +111,11 @@ export function ColorButton({
         <div className="color-panel">
           {recent.length > 0 && (
             <>
-              <div className="cp-head">Recent</div>
+              <div className="cp-head">{T("Recent")}</div>
               <div className="cp-row">{recent.map((c) => <Sw key={`r-${c}`} c={c} />)}</div>
             </>
           )}
-          <div className="cp-head">Colours</div>
+          <div className="cp-head">{T("Colours")}</div>
           {GRID.map((row, i) => (
             <div key={i} className="cp-row">{row.map((c) => <Sw key={c} c={c} />)}</div>
           ))}
@@ -124,9 +125,9 @@ export function ColorButton({
               value={hex}
               onChange={(e) => setHex(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && /^#[0-9a-f]{6}$/i.test(hex)) pick(hex); }}
-              title="Hex colour, e.g. #E64B35 (Enter)"
+              title={T("Hex colour, e.g. #E64B35 (Enter)")}
             />
-            <label className="cp-more" title="System colour picker">
+            <label className="cp-more" title={T("System colour picker")}>
               ⋯
               <input type="color" value={/^#[0-9a-f]{6}$/i.test(value) ? value : "#888888"}
                 onChange={(e) => onChange(e.target.value)}
@@ -153,9 +154,9 @@ export function PaletteEditor({
   const presetName = Object.entries(PRESETS).find(([, p]) => p.join() === colors.join())?.[0] ?? "";
   return (
     <div className="palette-editor">
-      <span className="muted">Colours</span>
+      <span className="muted">{T("Colours")}</span>
       <select value={presetName} onChange={(e) => e.target.value && onChange(PRESETS[e.target.value])}>
-        <option value="">custom</option>
+        <option value="">{T("custom")}</option>
         {Object.keys(PRESETS).map((p) => <option key={p} value={p}>{p}</option>)}
       </select>
       {labels.map((l, i) => (

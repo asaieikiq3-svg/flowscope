@@ -6,6 +6,7 @@ import { type Gate, resolveChain } from "./gates";
 import { matchesQuery } from "./SampleTree";
 import { colorAt, colorsFor, PaletteEditor, usePalette } from "./palette";
 import { GroupSelectorControls, useGroupSelection } from "./groupSelect";
+import { T } from "./i18n";
 
 // On the dark screen, pure black curves would be invisible.
 const screenColor = (c: string) => (/^#0{3}(0{3})?$/i.test(c) ? "#bbbbbb" : c);
@@ -120,12 +121,12 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
   return (
     <div className="overlay-panel">
       <div className="stats-controls">
-        <select value={gateId} onChange={(e) => setGateId(e.target.value)} title="Population (gate)">
-          <option value="">All events</option>
+        <select value={gateId} onChange={(e) => setGateId(e.target.value)} title={T("Population (gate)")}>
+          <option value="">{T("All events")}</option>
           {gates.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
         </select>
-        {samples[0] && <ChannelPicker sampleId="*" label="Channel" value={channel} onChange={setChannel} />}
-        <select value={transform} onChange={(e) => setTransform(e.target.value)} title="Transform">
+        {samples[0] && <ChannelPicker sampleId="*" label={T("Channel")} value={channel} onChange={setChannel} />}
+        <select value={transform} onChange={(e) => setTransform(e.target.value)} title={T("Transform")}>
           {transforms.map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
         {transform === "log10" && (
@@ -140,24 +141,24 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
             </select>
           </span>
         )}
-        <select value={normalize} onChange={(e) => setNormalize(e.target.value as "none" | "max" | "area")} title="Y axis">
-          <option value="max">% of max</option>
-          <option value="none">count</option>
-          <option value="area">area-normalised</option>
+        <select value={normalize} onChange={(e) => setNormalize(e.target.value as "none" | "max" | "area")} title={T("Y axis")}>
+          <option value="max">{T("% of max")}</option>
+          <option value="none">{T("count")}</option>
+          <option value="area">{T("area-normalised")}</option>
         </select>
-        <label className="export-check"><input type="checkbox" checked={offset} onChange={(e) => setOffset(e.target.checked)} /> offset</label>
-        <label className="export-check"><input type="checkbox" checked={fill} onChange={(e) => setFill(e.target.checked)} /> fill</label>
+        <label className="export-check"><input type="checkbox" checked={offset} onChange={(e) => setOffset(e.target.checked)} /> {T("offset")}</label>
+        <label className="export-check"><input type="checkbox" checked={fill} onChange={(e) => setFill(e.target.checked)} /> {T("fill")}</label>
       </div>
 
       <div className="stats-controls">
-        <span className="muted">Bins</span>
+        <span className="muted">{T("Bins")}</span>
         <select value={bins} onChange={(e) => setBins(Number(e.target.value))}>
           {[64, 128, 256, 512].map((b) => <option key={b} value={b}>{b}</option>)}
         </select>
-        <span className="muted" title="Gaussian smoothing (sigma in bins). 0 = raw histogram">Smoothing</span>
+        <span className="muted" title={T("Gaussian smoothing (sigma in bins). 0 = raw histogram")}>{T("Smoothing")}</span>
         <input type="range" min={0} max={6} step={0.5} value={smooth} onChange={(e) => setSmooth(Number(e.target.value))} />
         <span className="muted">{smooth === 0 ? "off" : smooth}</span>
-        <span className="muted">Line (pt, figure)</span>
+        <span className="muted">{T("Line (pt, figure)")}</span>
         <select value={lineWidth} onChange={(e) => setLineWidth(Number(e.target.value))}>
           {[0.5, 0.75, 1, 1.5].map((w) => <option key={w} value={w}>{w}</option>)}
         </select>
@@ -166,11 +167,11 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
 
       <div className="stats-controls">
         <div className="param-buttons">
-          <button className={mode === "samples" ? "seg active" : "seg"} onClick={() => setMode("samples")}>by sample</button>
-          <button className={mode === "pooled" ? "seg active" : "seg"} onClick={() => setMode("pooled")}>by group / subgroup (pooled)</button>
+          <button className={mode === "samples" ? "seg active" : "seg"} onClick={() => setMode("samples")}>{T("by sample")}</button>
+          <button className={mode === "pooled" ? "seg active" : "seg"} onClick={() => setMode("pooled")}>{T("by group / subgroup (pooled)")}</button>
         </div>
         {mode === "samples" && (
-          <input type="text" className="small-input" placeholder="Search samples" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input type="text" className="small-input" placeholder={T("Search samples")} value={query} onChange={(e) => setQuery(e.target.value)} />
         )}
         {mode === "samples" && validPicked.length > 0 && <button className="link-btn" onClick={() => setPicked([])}>clear ({validPicked.length})</button>}
       </div>
@@ -185,7 +186,7 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
       )}
 
       {err && <div className="banner error">Error: {err}</div>}
-      {!channel && <p className="muted">Pick a channel.</p>}
+      {!channel && <p className="muted">{T("Pick a channel.")}</p>}
       {series.length === 0 && <p className="muted">{mode === "samples" ? "Click samples to overlay them." : "Include at least one group / subgroup."}</p>}
 
       {res && series.length > 0 && (
@@ -193,7 +194,7 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
           <OverlayCanvas res={res} transform={transform} offset={offset} fill={fill} colorOf={colorOf} />
           <div className="stats-right">
             <table className="mgr-table">
-              <thead><tr><th></th><th>Series</th><th>Events</th><th>Median</th><th>Geo-mean</th></tr></thead>
+              <thead><tr><th></th><th>{T("Series")}</th><th>{T("Events")}</th><th>{T("Median")}</th><th>{T("Geo-mean")}</th></tr></thead>
               <tbody>
                 {res.series.map((s, i) => (
                   <tr key={`${s.label}-${i}`}>
@@ -210,8 +211,8 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
               <select value={fmt} onChange={(e) => setFmt(e.target.value)}>
                 {["pdf", "svg", "png", "tiff"].map((f) => <option key={f} value={f}>{f.toUpperCase()}</option>)}
               </select>
-              <button className="seg" onClick={download}>⬇ Figure (Nature)</button>
-              {busy && <span className="muted">Computing…</span>}
+              <button className="seg" onClick={download}>{T("⬇ Figure (Nature)")}</button>
+              {busy && <span className="muted">{T("Computing…")}</span>}
             </div>
           </div>
         </div>
@@ -331,8 +332,8 @@ function SamplePicker({
               <button className="sp-twisty" onClick={() => toggleOpen(o)}>{oOpen ? "▾" : "▸"}</button>
               <span className="sp-name" onClick={() => toggleOpen(o)}>📁 {o}</span>
               <span className="muted">{n ? `${n} / ` : ""}{all.length}</span>
-              <button className="link-btn" onClick={() => onSet(all.map((s) => s.id), true)}>all</button>
-              <button className="link-btn" onClick={() => onSet(all.map((s) => s.id), false)}>none</button>
+              <button className="link-btn" onClick={() => onSet(all.map((s) => s.id), true)}>{T("all")}</button>
+              <button className="link-btn" onClick={() => onSet(all.map((s) => s.id), false)}>{T("none")}</button>
             </div>
             {oOpen && [...groups.entries()].map(([g, items]) => {
               const k = `${o}|${g}`;
@@ -344,8 +345,8 @@ function SamplePicker({
                     <button className="sp-twisty" onClick={() => toggleOpen(k)}>{gOpen ? "▾" : "▸"}</button>
                     <span className="sp-name group-name" onClick={() => toggleOpen(k)}>{g}</span>
                     <span className="muted">{gn ? `${gn} / ` : ""}{items.length}</span>
-                    <button className="link-btn" onClick={() => onSet(items.map((s) => s.id), true)}>all</button>
-                    <button className="link-btn" onClick={() => onSet(items.map((s) => s.id), false)}>none</button>
+                    <button className="link-btn" onClick={() => onSet(items.map((s) => s.id), true)}>{T("all")}</button>
+                    <button className="link-btn" onClick={() => onSet(items.map((s) => s.id), false)}>{T("none")}</button>
                   </div>
                   {gOpen && (
                     <div className="group-chips sp-items">
@@ -366,7 +367,7 @@ function SamplePicker({
           </div>
         );
       })}
-      {samples.length === 0 && <p className="muted">No sample matches the search.</p>}
+      {samples.length === 0 && <p className="muted">{T("No sample matches the search.")}</p>}
     </div>
   );
 }

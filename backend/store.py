@@ -27,6 +27,9 @@ class Store:
     loaded_paths: list[str] = field(default_factory=list)
     marker_names: dict[str, str] = field(default_factory=dict)      # detector -> marker
     fluor_names: dict[str, str] = field(default_factory=dict)       # detector -> fluor
+    # Experiment (Rep) per folder/.atx: origin -> rep label. Folders measured
+    # on the same day can share a Rep; default = the folder itself.
+    rep_of_origin: dict[str, str] = field(default_factory=dict)
     # Per folder/.atx (origin) overrides: origin -> detector -> name.
     origin_markers: dict[str, dict[str, str]] = field(default_factory=dict)
     origin_fluors: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -152,6 +155,7 @@ class Store:
             },
             "marker_names": dict(self.marker_names),
             "origin_markers": {k: dict(v) for k, v in self.origin_markers.items()},
+            "rep_of_origin": dict(self.rep_of_origin),
         }
 
     def restore(self, snap: dict) -> tuple[int, list[str]]:
@@ -171,6 +175,7 @@ class Store:
             self.fluor_names.clear()
             self.origin_markers.clear()
             self.origin_fluors.clear()
+            self.rep_of_origin.clear()
         warnings: list[str] = []
         for op in snap.get("load_ops", []):
             p = op.get("path", "")
@@ -196,6 +201,7 @@ class Store:
         if missing:
             warnings.append(f"{missing} saved sample(s) were not found again")
         self.marker_names.update(snap.get("marker_names") or {})
+        self.rep_of_origin.update(snap.get("rep_of_origin") or {})
         for o, m in (snap.get("origin_markers") or {}).items():
             self.origin_markers.setdefault(o, {}).update(m)
         return len(self.samples), warnings
@@ -318,6 +324,10 @@ class Store:
         return sum(s.data.nbytes for s in self.samples.values())
 
     # -- queries ---------------------------------------------------------
+
+    def rep_of(self, s: Sample) -> str:
+        o = s.origin or "—"
+        return self.rep_of_origin.get(o) or o
 
     def marker_of(self, detector: str, origin: Optional[str] = None) -> str:
         om = self.origin_markers.get(origin or "", None) if origin else None

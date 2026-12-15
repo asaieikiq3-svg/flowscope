@@ -190,7 +190,11 @@ def draw_brackets(ax, groups: list[str], data: dict, brackets: list[dict], mode:
 
 def match_key(s: Sample, match_by: list[str]) -> tuple:
     """Pairing key: samples sharing it belong to the same Control."""
-    vals = {"origin": s.origin or "—", "group": s.group or "ungrouped", "subgroup": s.subgroup or "—"}
+    from .store import STORE
+
+    rep = STORE.rep_of(s)
+    # "origin" kept for older sessions: it now means the experiment (Rep).
+    vals = {"rep": rep, "origin": rep, "group": s.group or "ungrouped", "subgroup": s.subgroup or "—"}
     return tuple(vals[m] for m in match_by)
 
 

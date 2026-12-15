@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { HistogramData } from "./api";
 import type { GateShape } from "./gates";
 import { drawTicks } from "./axes";
+import { T } from "./i18n";
 
 // 1-D histogram with a range gate in display coordinates ({kind:"range"}).
 //
@@ -201,13 +202,13 @@ export function HistogramGate({
     if (range.lo === null) {
       overlay.push(
         <path key="openL" d={`M ${a - 2} ${mid} l 9 -6 v 12 z`} fill="#ffd166"
-          style={{ pointerEvents: "none" }}><title>Open-ended: includes all events below</title></path>
+          style={{ pointerEvents: "none" }}><title>{T("Open-ended: includes all events below")}</title></path>
       );
     }
     if (range.hi === null) {
       overlay.push(
         <path key="openR" d={`M ${b + 2} ${mid} l -9 -6 v 12 z`} fill="#ffd166"
-          style={{ pointerEvents: "none" }}><title>Open-ended: includes all events above</title></path>
+          style={{ pointerEvents: "none" }}><title>{T("Open-ended: includes all events above")}</title></path>
       );
     }
   }
