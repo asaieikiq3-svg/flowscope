@@ -111,10 +111,22 @@ def overlay(series: list[dict], channel: str, transform: str, chain: list[dict],
 
 
 def overlay_figure(res: dict, transform: str, fmt: str, offset: bool, fill: bool,
-                   colors: Optional[Sequence[str]] = None, line_width: float = 0.75) -> bytes:
-    """Nature-style overlay figure from an ``overlay()`` result."""
+                   colors: Optional[Sequence[str]] = None, line_width: float = 0.75,
+                   x_label: Optional[str] = None, y_label: Optional[str] = None,
+                   legend: bool = True) -> bytes:
     import io
 
+    fig = overlay_fig(res, transform, offset, fill, colors, line_width, x_label, y_label, legend)
+    buf = io.BytesIO()
+    # No tight bbox: identical to the on-screen preview.
+    fig.savefig(buf, format=fmt, dpi=600)
+    return buf.getvalue()
+
+
+def overlay_fig(res: dict, transform: str, offset: bool, fill: bool,
+                colors: Optional[Sequence[str]] = None, line_width: float = 0.75,
+                x_label: Optional[str] = None, y_label: Optional[str] = None, legend: bool = True):
+    """Nature-style overlay figure from an ``overlay()`` result."""
     from flowscope.plotting import apply_nature_style
     from flowscope.plotting.figures import WONG_PALETTE, _new_fig
 
@@ -135,8 +147,8 @@ def overlay_figure(res: dict, transform: str, fmt: str, offset: bool, fill: bool
             ax.fill_between(centers, base, y + base, color=c, alpha=0.2, linewidth=0)
     ax.set_xlim(edges[0], edges[-1])
     ax.set_ylim(bottom=0)
-    ax.set_xlabel(res["x_label"])
-    ax.set_ylabel(res["y_label"])
+    ax.set_xlabel(res["x_label"] if x_label is None else x_label)
+    ax.set_ylabel(res["y_label"] if y_label is None else y_label)
     if offset:
         ax.set_yticks([])
     if transform == "log10":
@@ -144,8 +156,7 @@ def overlay_figure(res: dict, transform: str, fmt: str, offset: bool, fill: bool
         ticks = list(range(lo, hi + 1))
         ax.set_xticks(ticks)
         ax.set_xticklabels([f"$10^{{{t}}}$" for t in ticks])
-    ax.legend(loc="upper right", frameon=False)
+    if legend:
+        ax.legend(loc="upper right", frameon=False)
     fig.tight_layout()
-    buf = io.BytesIO()
-    fig.savefig(buf, format=fmt, dpi=600, bbox_inches="tight")
-    return buf.getvalue()
+    return fig

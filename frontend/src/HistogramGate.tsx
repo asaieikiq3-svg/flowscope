@@ -3,6 +3,7 @@ import type { HistogramData } from "./api";
 import type { GateShape } from "./gates";
 import { drawTicks } from "./axes";
 import { T } from "./i18n";
+import { pc, useThemeRev } from "./theme";
 
 // 1-D histogram with a range gate in display coordinates ({kind:"range"}).
 //
@@ -51,6 +52,7 @@ export function HistogramGate({
   onFinish: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const themeRev = useThemeRev();
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<Drag>(null);
   const [hover, setHover] = useState<"edge" | "band" | null>(null);
@@ -72,24 +74,24 @@ export function HistogramGate({
     cv.style.height = `${height}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = "#0b0d12";
+    ctx.fillStyle = pc().bg;
     ctx.fillRect(PAD.left, PAD.top, plotW, plotH);
     const n = data.counts.length;
     let maxc = 0;
     for (const c of data.counts) if (c > maxc) maxc = c;
     if (n && maxc > 0) {
       const bw = plotW / n;
-      ctx.fillStyle = "#4c8dff";
+      ctx.fillStyle = pc().hist;
       for (let i = 0; i < n; i++) {
         const h = (data.counts[i] / maxc) * plotH;
         ctx.fillRect(PAD.left + i * bw, PAD.top + plotH - h, Math.ceil(bw), h);
       }
     }
-    ctx.strokeStyle = "#444a57";
+    ctx.strokeStyle = pc().frame;
     ctx.lineWidth = 1;
     ctx.strokeRect(PAD.left, PAD.top, plotW, plotH);
     drawTicks(ctx, { width, height, transform, x: [data.x_min, data.x_max] });
-    ctx.fillStyle = "#c7ccd6";
+    ctx.fillStyle = pc().text;
     ctx.font = "12px Arial";
     ctx.textAlign = "center";
     ctx.fillText(data.x_label, PAD.left + plotW / 2, height - 10);
@@ -98,7 +100,7 @@ export function HistogramGate({
     ctx.rotate(-Math.PI / 2);
     ctx.fillText("Count", 0, 0);
     ctx.restore();
-  }, [data, width, height, plotW, plotH, transform]);
+  }, [data, width, height, plotW, plotH, transform, themeRev]);
 
   function localX(e: React.MouseEvent) {
     return e.clientX - svgRef.current!.getBoundingClientRect().left;

@@ -137,6 +137,7 @@ def export_figure(
     show_count: bool = True,
     x_range: list[float] | None = None,
     y_range: list[float] | None = None,
+    show_colorbar: bool = True,
     density_style: str = "pseudocolor",
     cmap: str = "viridis",
 ) -> bytes:
@@ -198,6 +199,12 @@ def export_figure(
         if not show_count and len(fig.axes) > 1:
             # density_plot adds a colorbar axis; hide its label if not wanted.
             fig.axes[1].set_ylabel("")
+
+    if kind != "histogram" and not show_colorbar and len(fig.axes) > 1:
+        # Remove the colour scale box (colorbar axis) and give its space back.
+        for extra in fig.axes[1:]:
+            fig.delaxes(extra)
+        fig.tight_layout()
 
     if gate:
         _draw_gate(ax, gate)

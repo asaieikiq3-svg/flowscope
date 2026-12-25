@@ -7,6 +7,8 @@ import { FolderBrowser } from "./FolderBrowser";
 import { collectDropped, uploadFile } from "./dropload";
 import { type PanelState, PlotPanel } from "./PlotPanel";
 import { getLang, type Lang, setLang, T } from "./i18n";
+import { applyTheme, getTheme, setTheme, type Theme } from "./theme";
+import { HelpPanel } from "./HelpPanel";
 import { appTitleParts, applyUltra, FUN_MODE_AVAILABLE, isUltra, NORMAL_NAME, setUltra, silly, ULTRA_NAME } from "./funMode"; // funMode
 
 // Layout: compact load bar on top, an optional "Manage samples" section
@@ -25,7 +27,8 @@ export function App() {
   // Language / app name: changing them re-renders the whole app.
   const [, setUiRev] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  useEffect(() => { applyUltra(); document.documentElement.lang = getLang(); }, []); // funMode
+  const [helpOpen, setHelpOpen] = useState(false);
+  useEffect(() => { applyTheme(); applyUltra(); document.documentElement.lang = getLang(); }, []); // funMode
   // Status messages (joke mode adds an emoji).
   const [statusRaw, setStatusRaw] = useState("");
   const setStatus = (m: string) => setStatusRaw(silly(m)); // funMode: silly()
@@ -254,6 +257,9 @@ export function App() {
           >
             {T("⚙ Manage samples")}
           </button>
+          <button className={helpOpen ? "seg active" : "seg"} onClick={() => setHelpOpen(!helpOpen)} title={T("How to use FlowScope")}>
+            ❓ {T("Help")}
+          </button>
           <span className="settings-wrap">
             <button className={settingsOpen ? "seg active" : "seg"} onClick={() => setSettingsOpen(!settingsOpen)} title={T("Settings")}>
               ⚙
@@ -265,6 +271,13 @@ export function App() {
                   <select value={getLang()} onChange={(e) => { setLang(e.target.value as Lang); setUiRev((r) => r + 1); }}>
                     <option value="en">English</option>
                     <option value="ja">日本語</option>
+                  </select>
+                </div>
+                <div className="mgr-row">
+                  <span className="muted">{T("Theme")}</span>
+                  <select value={getTheme()} onChange={(e) => { setTheme(e.target.value as Theme); setUiRev((r) => r + 1); }}>
+                    <option value="dark">{T("Dark")}</option>
+                    <option value="light">{T("Light")}</option>
                   </select>
                 </div>
                 {FUN_MODE_AVAILABLE && ( /* funMode */
@@ -300,6 +313,12 @@ export function App() {
         <div className="banner error">
           {T("Backend not reachable. Is the Python API running on port 8000?")}
         </div>
+      )}
+
+      {helpOpen && (
+        <section className="panel help-wrap">
+          <HelpPanel onClose={() => setHelpOpen(false)} />
+        </section>
       )}
 
       {apiOld !== null && (

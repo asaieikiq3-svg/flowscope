@@ -39,7 +39,7 @@ from .store import STORE
 app = FastAPI(title="FlowScope API", version="0.1.0")
 
 # Bump together with frontend/src/api.ts API_VERSION when the API changes.
-API_VERSION = 50
+API_VERSION = 52
 
 from .paths import app_version, data_dir, resource_root
 
@@ -197,6 +197,7 @@ class ExportRequest(BaseModel):
     show_count: bool = True
     x_range: Optional[list[float]] = None   # reproduce on-screen zoom
     y_range: Optional[list[float]] = None
+    show_colorbar: bool = True             # density: colour scale box on the right
     density_style: str = "pseudocolor"     # pseudocolor | smooth | dot | contour | zebra
     cmap: str = "viridis"
 
@@ -703,6 +704,8 @@ class GroupStatsRequest(BaseModel):
     mean_size: float = 4.0
     mean_shape: str = "circle"
     mean_color: str = "auto"             # auto (black) | group | #rrggbb
+    value_label: Optional[str] = None    # custom value-axis label (None = automatic)
+    category_label: str = ""             # custom group-axis label
     # Figure: significance brackets
     sig: str = "stars"                   # off | stars | p
     sig_pairs: str = "all"               # all | vs_first (each vs the first group)
@@ -712,6 +715,20 @@ class GroupStatsRequest(BaseModel):
     compensate: bool = True
     fmt: str = "pdf"                     # figure endpoint only
     title: str = ""                      # figure y label prefix (e.g. gate name)
+
+
+def _ids_per_group(points, rows, groups, averaged) -> dict:
+    """group -> list of sample-id lists, in the order of the plotted values."""
+    out: dict[str, list] = {g: [] for g in groups}
+    if averaged:
+        for p in points:
+            if p["group"] in out:
+                out[p["group"]].append(p["sample_ids"])
+    else:
+        for r in rows:
+            if r.get("value") is not None and not r.get("error") and r["group"] in out:
+                out[r["group"]].append([r["sample_id"]])
+    return out
 
 
 def _group_stats(req: GroupStatsRequest) -> dict:
@@ -873,11 +890,31 @@ def _group_stats(req: GroupStatsRequest) -> dict:
         "metric_label": label,
         "brackets": brackets,
         "channel_labels": ch_labels,
+        "_ids": _ids_per_group(points, rows, list(out["data"].keys()), req.average_replicates),
         "n_no_control": n_no_control,
         "points": points or None,          # one per (group, Rep) when averaging
         "n_averaged": n_averaged,
         "_data": out["data"],
     }
+
+
+class ValuesRequest(BaseModel):
+    gate_chain: list[GateSpec] = []
+    channels: list[str] = []         # MFI channels (median + geo-mean for each)
+    sample_ids: Optional[list[str]] = None
+    compensate: bool = True
+
+
+@app.post("/api/values")
+def values(req: ValuesRequest) -> dict:
+    """Per-sample numbers (no statistics): folder, Rep, group, counts, %, MFI."""
+    from .stats import values_table
+
+    ids = req.sample_ids or list(STORE.samples.keys())
+    with HEAVY:
+        rows = values_table(ids, [g.model_dump() for g in req.gate_chain], req.channels, req.compensate)
+    labels = {ch: " / ".join(STORE.labels_for(ch, ids)) or ch for ch in req.channels}
+    return {"rows": rows, "channel_labels": labels}
 
 
 _stats_seq = 0
@@ -898,6 +935,7 @@ def group_stats(req: GroupStatsRequest) -> dict:
             raise HTTPException(status_code=409, detail="superseded by a newer request")
         res = _group_stats(req)
     res.pop("_data")
+    res.pop("_ids", None)
     return res
 
 
@@ -910,35 +948,53 @@ def group_stats_figure(req: GroupStatsRequest) -> Response:
         return _group_stats_figure(req)
 
 
-def _group_stats_figure(req: GroupStatsRequest) -> Response:
-    import io
-
+def _build_stats_fig(req: GroupStatsRequest):
     from flowscope.plotting import apply_nature_style
+
+    from .stats import stats_figure
 
     res = _group_stats(req)
     data = res["_data"]
     if not data:
         raise HTTPException(status_code=400, detail="no values to plot")
-    from .stats import stats_figure
-
     apply_nature_style()
-    ylabel = f"{req.title} {res['metric_label']}".strip()
+    auto = f"{req.title} {res['metric_label']}".strip()
+    ylabel = auto if req.value_label is None else req.value_label
     fig = stats_figure(
         data, ylabel, chart=req.chart, error_bar=req.error_bar, show_points=req.show_points,
         horizontal=req.horizontal, value_range=req.value_range, ref_line=req.ref_line,
         colors=req.colors or None, brackets=res["brackets"], sig=req.sig,
         style={k: getattr(req, k) for k in ("point_size", "point_shape", "point_fill", "point_color",
                                             "point_alpha", "mean_marker", "mean_size", "mean_shape", "mean_color")},
+        ids=res["_ids"], cat_label=req.category_label,
     )
+    return fig, res, auto
+
+
+def _group_stats_figure(req: GroupStatsRequest) -> Response:
+    import io
+
+    fig, _res, _auto = _build_stats_fig(req)
     buf = io.BytesIO()
-    fig.savefig(buf, format=req.fmt, dpi=600, bbox_inches="tight")
-    import matplotlib.pyplot as plt
-    plt.close(fig)
+    # No tight bbox: the file is exactly the on-screen preview.
+    fig.savefig(buf, format=req.fmt, dpi=600)
     return Response(
         content=buf.getvalue(),
         media_type=_MIME[req.fmt],
         headers={"Content-Disposition": f'attachment; filename="flowscope_stats.{req.fmt}"'},
     )
+
+
+@app.post("/api/stats/preview")
+def group_stats_preview(req: GroupStatsRequest) -> dict:
+    """The exported figure as SVG + point positions (for hover / click)."""
+    from .stats import svg_preview
+
+    with HEAVY:
+        fig, res, auto = _build_stats_fig(req)
+        out = svg_preview(fig)
+    out["auto_value_label"] = auto
+    return out
 
 
 _MIME = {
@@ -991,6 +1047,9 @@ class OverlayRequest(BaseModel):
     fmt: str = "pdf"                # figure endpoint only
     offset: bool = False
     fill: bool = True
+    x_label: Optional[str] = None   # custom axis labels (None = automatic)
+    y_label: Optional[str] = None
+    legend: bool = True
 
 
 def _overlay(req: OverlayRequest) -> dict:
@@ -1012,6 +1071,23 @@ def overlay_data(req: OverlayRequest) -> dict:
         return _overlay(req)
 
 
+@app.post("/api/overlay/preview")
+def overlay_preview(req: OverlayRequest) -> dict:
+    """Overlay figure as SVG (identical to the export) + numbers per series."""
+    from .overlay import overlay_fig
+    from .stats import svg_preview
+
+    with HEAVY:
+        res = _overlay(req)
+        fig = overlay_fig(res, req.transform, req.offset, req.fill, req.colors, req.line_width,
+                          req.x_label, req.y_label, req.legend)
+        out = svg_preview(fig)
+    out["series"] = [{k: s[k] for k in ("label", "n", "median", "geo_mean", "skipped")} for s in res["series"]]
+    out["auto_x_label"] = res["x_label"]
+    out["auto_y_label"] = res["y_label"]
+    return out
+
+
 @app.post("/api/overlay/figure")
 def overlay_fig(req: OverlayRequest) -> Response:
     from .overlay import overlay_figure
@@ -1020,7 +1096,8 @@ def overlay_fig(req: OverlayRequest) -> Response:
         raise HTTPException(status_code=400, detail=f"unsupported format {req.fmt!r}")
     with HEAVY:
         data = overlay_figure(_overlay(req), req.transform, req.fmt, req.offset, req.fill,
-                              colors=req.colors, line_width=req.line_width)
+                              colors=req.colors, line_width=req.line_width,
+                              x_label=req.x_label, y_label=req.y_label, legend=req.legend)
     return Response(
         content=data, media_type=_MIME[req.fmt],
         headers={"Content-Disposition": f'attachment; filename="flowscope_overlay.{req.fmt}"'},
@@ -1105,6 +1182,7 @@ def export(req: ExportRequest) -> Response:
             show_count=req.show_count,
             x_range=req.x_range,
             y_range=req.y_range,
+            show_colorbar=req.show_colorbar,
             density_style=req.density_style,
             cmap=req.cmap,
         )

@@ -3,6 +3,7 @@ import type { DensityData } from "./api";
 import type { GateKind, GateShape } from "./gates";
 import { drawTicks } from "./axes";
 import { type Colormap, type DensityStyle, drawDensityStyled } from "./densityStyles";
+import { pc, useThemeRev } from "./theme";
 
 // Density plot with a multi-shape gating overlay. Canvas draws the density; an
 // SVG on top draws/edits the gate. All shape params are in DISPLAY coordinates.
@@ -59,6 +60,7 @@ export function GatePlot({
   onFinish: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const themeRev = useThemeRev();
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<DragState>(null);
   // Set when a drag actually moved, so the click that follows mouseup is ignored.
@@ -87,14 +89,14 @@ export function GatePlot({
     cv.style.height = `${height}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = "#0b0d12";
+    ctx.fillStyle = pc().bg;
     ctx.fillRect(PAD.left, PAD.top, plotW, plotH);
     drawDensityStyled(ctx, data, PAD.left, PAD.top, plotW, plotH, densityStyle, cmap);
-    ctx.strokeStyle = "#444a57";
+    ctx.strokeStyle = pc().frame;
     ctx.lineWidth = 1;
     ctx.strokeRect(PAD.left, PAD.top, plotW, plotH);
     drawTicks(ctx, { width, height, transform, x: [data.x_min, data.x_max], y: [data.y_min, data.y_max] });
-    ctx.fillStyle = "#c7ccd6";
+    ctx.fillStyle = pc().text;
     ctx.font = "12px Arial";
     ctx.textAlign = "center";
     ctx.fillText(data.x_label, PAD.left + plotW / 2, height - 10);
@@ -103,7 +105,7 @@ export function GatePlot({
     ctx.rotate(-Math.PI / 2);
     ctx.fillText(data.y_label, 0, 0);
     ctx.restore();
-  }, [data, width, height, plotW, plotH, transform, densityStyle, cmap]);
+  }, [data, width, height, plotW, plotH, transform, densityStyle, cmap, themeRev]);
 
   // Mouse position relative to the SVG (not to whatever element was hit).
   function local(e: React.MouseEvent) {

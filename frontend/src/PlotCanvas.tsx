@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { PlotData } from "./api";
 import { drawTicks } from "./axes";
 import { type Colormap, type DensityStyle, drawDensityStyled } from "./densityStyles";
+import { pc, useThemeRev } from "./theme";
 
 const PAD = { left: 48, right: 12, top: 12, bottom: 40 };
 
@@ -14,6 +15,7 @@ export function PlotCanvas({ data, width = 360, height = 320, transform = "", de
   transform?: string;   // used for axis ticks
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const themeRev = useThemeRev();
 
   useEffect(() => {
     const cv = ref.current;
@@ -32,7 +34,7 @@ export function PlotCanvas({ data, width = 360, height = 320, transform = "", de
     const plotW = width - PAD.left - PAD.right;
     const plotH = height - PAD.top - PAD.bottom;
 
-    ctx.fillStyle = "#0b0d12";
+    ctx.fillStyle = pc().bg;
     ctx.fillRect(PAD.left, PAD.top, plotW, plotH);
 
     if (data.kind === "density") {
@@ -42,7 +44,7 @@ export function PlotCanvas({ data, width = 360, height = 320, transform = "", de
     }
 
     // Axes frame + ticks + labels.
-    ctx.strokeStyle = "#444a57";
+    ctx.strokeStyle = pc().frame;
     ctx.lineWidth = 1;
     ctx.strokeRect(PAD.left, PAD.top, plotW, plotH);
     drawTicks(ctx, {
@@ -50,7 +52,7 @@ export function PlotCanvas({ data, width = 360, height = 320, transform = "", de
       x: [data.x_min, data.x_max],
       y: data.kind === "density" ? [data.y_min, data.y_max] : undefined,
     });
-    ctx.fillStyle = "#c7ccd6";
+    ctx.fillStyle = pc().text;
     ctx.font = "12px Arial";
     ctx.textAlign = "center";
     const xlab = data.x_label;
@@ -68,7 +70,7 @@ export function PlotCanvas({ data, width = 360, height = 320, transform = "", de
       ctx.fillText("Count", 0, 0);
       ctx.restore();
     }
-  }, [data, width, height, transform, densityStyle, cmap]);
+  }, [data, width, height, transform, densityStyle, cmap, themeRev]);
 
   return <canvas ref={ref} className="plot-canvas" />;
 
@@ -92,7 +94,7 @@ export function PlotCanvas({ data, width = 360, height = 320, transform = "", de
     const maxc = Math.max(...d.counts);
     if (maxc === 0) return;
     const bw = plotW / n;
-    ctx.fillStyle = "#4c8dff";
+    ctx.fillStyle = pc().hist;
     for (let i = 0; i < n; i++) {
       const h = (d.counts[i] / maxc) * plotH;
       ctx.fillRect(PAD.left + i * bw, PAD.top + plotH - h, Math.ceil(bw), h);

@@ -253,11 +253,14 @@ def err_half(v: np.ndarray, kind: str) -> float:
 def stats_figure(data: dict, ylabel: str, chart: str = "dot", error_bar: str = "sem",
                  show_points: bool = True, horizontal: bool = False,
                  value_range=None, ref_line=None, colors=None,
-                 brackets=None, sig: str = "stars", style: Optional[dict] = None):
+                 brackets=None, sig: str = "stars", style: Optional[dict] = None,
+                 ids: Optional[dict] = None, cat_label: str = ""):
     """Nature-style group figure: dot / bar / box / violin / line.
 
     ``style``: point_size / point_shape / point_fill / point_color /
     point_alpha / mean_marker / mean_size / mean_shape / mean_color, as on screen.
+    ``ids``: group -> list of sample-id lists (one per value), so the preview
+    can map every drawn point back to its sample(s) (fig._fs_points).
     """
     stl = {"point_size": 3.0, "point_shape": "circle", "point_fill": "filled", "point_color": "group",
            "point_alpha": 0.8, "mean_marker": "line", "mean_size": 4.0, "mean_shape": "circle",
@@ -275,6 +278,7 @@ def stats_figure(data: dict, ylabel: str, chart: str = "dot", error_bar: str = "
         fig, ax = _new_fig("single", aspect=0.9)
     pos = np.arange(n)
     rng = np.random.default_rng(0)
+    fig._fs_points = []   # (sample ids, x, y) in data coordinates
 
     # Draw in (category, value) space; swap for horizontal.
     def plot(c, v, **kw):
@@ -310,6 +314,11 @@ def stats_figure(data: dict, ylabel: str, chart: str = "dot", error_bar: str = "
         mean_col = {"auto": "black", "group": col}.get(stl["mean_color"], stl["mean_color"])
         if (chart == "dot" or show_points) and v.size:
             jit = rng.uniform(-0.12, 0.12, size=v.size)
+            gid = (ids or {}).get(groups[i]) or [[] for _ in range(v.size)]
+            for k in range(v.size):
+                c_, v_ = i + jit[k], float(v[k])
+                fig._fs_points.append((gid[k] if k < len(gid) else [], v_ if horizontal else c_,
+                                       c_ if horizontal else v_, groups[i], v_))
             pc = (col if chart == "dot" else "#333333") if stl["point_color"] == "group" else stl["point_color"]
             size = 0.9 * float(stl["point_size"]) ** 2
             if stl["point_fill"] == "hollow":
@@ -341,11 +350,13 @@ def stats_figure(data: dict, ylabel: str, chart: str = "dot", error_bar: str = "
         ax.set_yticklabels(groups)
         ax.invert_yaxis()            # first group on top, like the screen
         ax.set_xlabel(ylabel)
+        ax.set_ylabel(cat_label)
         ax.margins(y=0.15)
     else:
         ax.set_xticks(pos)
         ax.set_xticklabels(groups)
         ax.set_ylabel(ylabel)
+        ax.set_xlabel(cat_label)
         ax.margins(x=0.15)
 
     allv = np.concatenate([v for v in vals if v.size]) if any(v.size for v in vals) else np.zeros(1)
@@ -484,3 +495,74 @@ def mixed_model(values: dict[str, list[float]], blocks: dict[str, list[str]], or
         "n_blocks": int(df["block"].nunique()),
         "block_var": _f(float(fit.cov_re.iloc[0, 0])) if fit.cov_re.size else None,
     }
+
+
+
+def svg_preview(fig, scale: float = 1.0) -> dict:
+    """The figure as SVG (exactly what is exported, no tight bbox) plus
+    geometry in SVG points, so the screen can overlay hover / click targets."""
+    import io
+
+    w_in, h_in = fig.get_size_inches()
+    W, H = w_in * 72.0, h_in * 72.0
+    dpi = fig.dpi
+    ax = fig.axes[0]
+
+    def to_pt(xy):
+        px, py = ax.transData.transform(xy)
+        return float(px * 72.0 / dpi), float(H - py * 72.0 / dpi)
+
+    pts = []
+    for sids, x, y, g, v in getattr(fig, "_fs_points", []):
+        X, Y = to_pt((x, y))
+        pts.append({"sample_ids": list(sids), "x": X, "y": Y, "group": g, "value": v})
+    bb = ax.get_window_extent()
+    axes = {"x0": bb.x0 * 72 / dpi, "x1": bb.x1 * 72 / dpi,
+            "y0": H - bb.y1 * 72 / dpi, "y1": H - bb.y0 * 72 / dpi}
+    buf = io.BytesIO()
+    fig.savefig(buf, format="svg")
+    return {"svg": buf.getvalue().decode("utf-8"), "width": W, "height": H, "points": pts, "axes": axes}
+
+
+def values_table(sample_ids, chain: list[dict], channels: list[str], compensate: bool = True) -> list[dict]:
+    """One row per sample: where it comes from, counts, % and MFI per channel."""
+    from .store import STORE
+
+    out = []
+    for sid in sample_ids:
+        raw = STORE.samples.get(sid)
+        if raw is None:
+            continue
+        row = {"sample_id": sid, "sample": raw.name, "folder": raw.origin or "—", "rep": STORE.rep_of(raw),
+               "group": raw.group or "", "subgroup": raw.subgroup or "", "file": raw.source_path or ""}
+        need = [g["x"] for g in chain] + [g["y"] for g in chain if g.get("y")]
+        miss = [c for c in need if c not in raw.channel_names]
+        if miss:
+            row["error"] = f"missing channel {miss[0]}"
+            out.append(row)
+            continue
+        s = STORE.get(sid, compensate)
+        n_total = int(s.n_events)
+        if chain:
+            pmask = parent_mask(s, chain[:-1]) if len(chain) > 1 else np.ones(n_total, dtype=bool)
+            gmask = pmask & parent_mask(s, chain[-1:])
+            n_parent, n_gate = int(pmask.sum()), int(gmask.sum())
+        else:
+            gmask = None
+            n_parent = n_gate = n_total
+        row.update({
+            "n_total": n_total, "n_parent": n_parent, "n_gate": n_gate,
+            "percent_parent": _f(100.0 * n_gate / n_parent) if n_parent else None,
+            "percent_total": _f(100.0 * n_gate / n_total) if n_total else None,
+        })
+        for ch in channels:
+            if ch not in s.channel_names:
+                row[f"{ch} median"] = row[f"{ch} geo_mean"] = None
+                continue
+            v = s.values(ch)
+            if gmask is not None:
+                v = v[gmask]
+            row[f"{ch} median"] = _f(median_fluorescence(v)) if v.size else None
+            row[f"{ch} geo_mean"] = _f(geometric_mfi(v)) if v.size else None
+        out.append(row)
+    return out

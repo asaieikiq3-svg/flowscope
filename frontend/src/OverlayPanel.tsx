@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type OverlayResult, type SampleMeta } from "./api";
 import { ChannelPicker } from "./ChannelPicker";
-import { drawTicks, PAD } from "./axes";
 import { type Gate, resolveChain } from "./gates";
 import { matchesQuery } from "./SampleTree";
+import { FigurePreview, LabelEditor, type PreviewData } from "./FigurePreview";
 import { colorAt, colorsFor, PaletteEditor, usePalette } from "./palette";
 import { GroupSelectorControls, useGroupSelection } from "./groupSelect";
 import { T } from "./i18n";
@@ -14,8 +14,6 @@ const screenColor = (c: string) => (/^#0{3}(0{3})?$/i.test(c) ? "#bbbbbb" : c);
 // Histogram overlay: several samples (or pooled groups) on one axis, gated
 // with the same (shared) gate chain, normalised to % of max by default.
 
-const W = 560;
-const H = 300;
 
 // samples: pick individual samples. pooled: one curve per group / subgroup /
 // combination, pooling all events of its samples (same selector as Group stats).
@@ -34,7 +32,7 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
   const [offset, setOffset] = useState(false);
   const [fill, setFill] = useState(true);
   const [range, setRange] = useState<[number, number]>([1, 6]);   // log10 exponents
-  const [res, setRes] = useState<OverlayResult | null>(null);
+  const [res, setRes] = useState<(PreviewData & { series: OverlayResult["series"]; auto_x_label: string; auto_y_label: string }) | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [fmt, setFmt] = useState("pdf");
@@ -42,6 +40,11 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
   const [smooth, setSmooth] = useState(1.5);      // Gaussian sigma in bins
   const [lineWidth, setLineWidth] = useState(0.75);
   const [colors, setColors] = usePalette("overlay");
+  // Figure labels (null = automatic) and legend; the preview IS the export.
+  const [xLabel, setXLabel] = useState<string | null>(null);
+  const [yLabel, setYLabel] = useState<string | null>(null);
+  const [legend, setLegend] = useState(true);
+  const [labelEdit, setLabelEdit] = useState<"x" | "y" | null>(null);
 
   useEffect(() => {
     api.transforms().then((r) => setTransforms(r.transforms)).catch(() => {});
@@ -78,7 +81,8 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
   const xRange: [number, number] | undefined = transform === "log10" ? range : undefined;
   const req = channel
     ? { series, channel, transform, gate_chain: chain, x_range: xRange, normalize, bins, smooth,
-        colors: colorsFor(colors, series.length), line_width: lineWidth }
+        colors: colorsFor(colors, series.length), line_width: lineWidth,
+        offset, fill, x_label: xLabel ?? undefined, y_label: yLabel ?? undefined, legend }
     : null;
   const reqKey = JSON.stringify(req);
 
@@ -88,7 +92,7 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
     const t = setTimeout(() => {
       setBusy(true);
       setErr("");
-      api.overlay(req)
+      api.overlayPreview(req)
         .then((r) => alive && setRes(r))
         .catch((e) => alive && setErr((e as Error).message))
         .finally(() => alive && setBusy(false));
@@ -103,7 +107,7 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
   async function download() {
     if (!req) return;
     try {
-      const blob = await api.overlayFigure({ ...req, fmt, offset, fill });
+      const blob = await api.overlayFigure({ ...req, fmt });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -191,7 +195,18 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
 
       {res && series.length > 0 && (
         <div className={busy ? "stats-result stale" : "stats-result"}>
-          <OverlayCanvas res={res} transform={transform} offset={offset} fill={fill} colorOf={colorOf} />
+          <div>
+            {labelEdit && (
+              <LabelEditor
+                value={labelEdit === "x" ? xLabel : yLabel}
+                auto={labelEdit === "x" ? res.auto_x_label : res.auto_y_label}
+                onApply={(v) => { if (labelEdit === "x") setXLabel(v); else setYLabel(v); setLabelEdit(null); }}
+                onClose={() => setLabelEdit(null)}
+              />
+            )}
+            <FigurePreview data={res} busy={busy} onLabelClick={(a) => setLabelEdit(a === "left" ? "y" : "x")} />
+            <label className="export-check"><input type="checkbox" checked={legend} onChange={(e) => setLegend(e.target.checked)} /> {T("legend")}</label>
+          </div>
           <div className="stats-right">
             <table className="mgr-table">
               <thead><tr><th></th><th>{T("Series")}</th><th>{T("Events")}</th><th>{T("Median")}</th><th>{T("Geo-mean")}</th></tr></thead>
@@ -221,75 +236,6 @@ export function OverlayPanel({ samples, gates }: { samples: SampleMeta[]; gates:
   );
 }
 
-function OverlayCanvas({ res, transform, offset, fill, colorOf }: {
-  res: OverlayResult; transform: string; offset: boolean; fill: boolean; colorOf: (i: number) => string;
-}) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const cv = ref.current;
-    const ctx = cv?.getContext("2d");
-    if (!cv || !ctx) return;
-    const dpr = window.devicePixelRatio || 1;
-    cv.width = W * dpr;
-    cv.height = H * dpr;
-    cv.style.width = `${W}px`;
-    cv.style.height = `${H}px`;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
-    const pw = W - PAD.left - PAD.right;
-    const ph = H - PAD.top - PAD.bottom;
-    ctx.fillStyle = "#0b0d12";
-    ctx.fillRect(PAD.left, PAD.top, pw, ph);
-
-    const n = res.series.length;
-    const peak = Math.max(1e-12, ...res.series.map((s) => Math.max(0, ...s.y)));
-    const step = offset ? peak * 0.6 : 0;
-    const top = peak + step * (n - 1);
-    const bins = res.edges.length - 1;
-    const xOf = (i: number) => PAD.left + ((i + 0.5) / bins) * pw;
-    const yOf = (v: number) => PAD.top + ph - (v / top) * ph;
-
-    // Draw back-to-front so the first series is on top.
-    for (let k = n - 1; k >= 0; k--) {
-      const s = res.series[k];
-      const base = offset ? (n - 1 - k) * step : 0;
-      const c = colorOf(k);
-      ctx.beginPath();
-      s.y.forEach((v, i) => (i ? ctx.lineTo(xOf(i), yOf(v + base)) : ctx.moveTo(xOf(i), yOf(v + base))));
-      if (fill) {
-        ctx.save();
-        ctx.lineTo(xOf(bins - 1), yOf(base));
-        ctx.lineTo(xOf(0), yOf(base));
-        ctx.closePath();
-        ctx.globalAlpha = 0.18;
-        ctx.fillStyle = c;
-        ctx.fill();
-        ctx.restore();
-        ctx.beginPath();
-        s.y.forEach((v, i) => (i ? ctx.lineTo(xOf(i), yOf(v + base)) : ctx.moveTo(xOf(i), yOf(v + base))));
-      }
-      ctx.strokeStyle = c;
-      ctx.lineWidth = 1.5;
-      ctx.lineJoin = "round";
-      ctx.stroke();
-    }
-
-    ctx.strokeStyle = "#444a57";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(PAD.left, PAD.top, pw, ph);
-    drawTicks(ctx, { width: W, height: H, transform, x: [res.x_min, res.x_max] });
-    ctx.fillStyle = "#c7ccd6";
-    ctx.font = "12px Arial";
-    ctx.textAlign = "center";
-    ctx.fillText(res.x_label, PAD.left + pw / 2, H - 10);
-    ctx.save();
-    ctx.translate(12, PAD.top + ph / 2);
-    ctx.rotate(-Math.PI / 2);
-    ctx.fillText(res.y_label, 0, 0);
-    ctx.restore();
-  }, [res, transform, offset, fill, colorOf]);
-  return <canvas ref={ref} className="plot-canvas" />;
-}
 
 // Folder ▸ group ▸ samples, each level collapsible, with all / none per group.
 function SamplePicker({
