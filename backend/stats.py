@@ -281,11 +281,12 @@ def stats_figure(data: dict, ylabel: str, chart: str = "dot", error_bar: str = "
     fig._fs_points = []   # (sample ids, x, y) in data coordinates
 
     # Draw in (category, value) space; swap for horizontal.
-    def plot(c, v, **kw):
-        return ax.plot(v, c, **kw) if horizontal else ax.plot(c, v, **kw)
+    # (cat, val) argument names must not be "c": scatter(..., c=colour) would clash.
+    def plot(cat, val, **kw):
+        return ax.plot(val, cat, **kw) if horizontal else ax.plot(cat, val, **kw)
 
-    def scatter(c, v, **kw):
-        return ax.scatter(v, c, **kw) if horizontal else ax.scatter(c, v, **kw)
+    def scatter(cat, val, **kw):
+        return ax.scatter(val, cat, **kw) if horizontal else ax.scatter(cat, val, **kw)
 
     means = [float(np.mean(v)) if v.size else np.nan for v in vals]
     for i, v in enumerate(vals):

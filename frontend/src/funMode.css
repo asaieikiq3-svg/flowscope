@@ -3,6 +3,7 @@
 
 body.ultra {
   --accent: #ff3ea5;
+  --bg: #14081f;
   font-family: "Comic Sans MS", "Comic Neue", "Segoe Print", "HGP創英角ﾎﾟｯﾌﾟ体", "HG創英角ﾎﾟｯﾌﾟ体", cursive, sans-serif,
     "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji";
   background:
@@ -68,3 +69,32 @@ body.ultra .banner.error::before { content: "😱 "; }
 body.ultra .drop-overlay > div::before { content: "👊💥 "; }
 body.ultra .gate-label { fill: #ff3ea5; }
 body.ultra .muted { color: #c9a7ff; }
+
+/* Colours of the whole UI in joke mode, for both themes (higher specificity
+   than body.light / :root, so the theme and the joke mode stay consistent). */
+body.ultra:not(.light) {
+  --bg: #14081f; --panel: #221035; --card: #1b0c2b; --input: #160a24; --plotbg: #0f0618;
+  --border: #5a2a7a; --text: #fbe9ff; --muted: #c9a7ff; --text2: #f3d6ff;
+  --hover: #3a1858; --chip: #4a1f6e; --chiptext: #ffd6f2; --chipborder: #ff3ea5;
+  --tip: rgba(34, 16, 53, 0.97); --sticky: rgba(20, 8, 31, 0.96);
+}
+body.ultra.light {
+  --accent: #e0187f;
+  --bg: #fff3fa; --panel: #ffffff; --card: #fff8fc; --input: #ffffff; --plotbg: #ffffff;
+  --border: #f5a3cf; --text: #3a0d2b; --muted: #9a4f7d; --text2: #4a1538;
+  --hover: #ffe0f1; --chip: #ffe0f1; --chiptext: #8a0a4e; --chipborder: #ff7ac0;
+  --tip: rgba(255, 255, 255, 0.98); --sticky: rgba(255, 243, 250, 0.97);
+  background:
+    radial-gradient(circle at 10% 20%, rgba(255, 62, 165, 0.14) 0 12%, transparent 13%),
+    radial-gradient(circle at 85% 70%, rgba(62, 200, 255, 0.16) 0 10%, transparent 11%),
+    radial-gradient(circle at 50% 95%, rgba(255, 210, 62, 0.18) 0 9%, transparent 10%),
+    #fff3fa;
+}
+body.ultra.light .panel, body.ultra.light .plot-card, body.ultra.light .stats-box, body.ultra.light .st-section {
+  box-shadow: 4px 4px 0 #8fd8ff;
+}
+body.ultra.light .muted { color: #9a4f7d; }
+body.ultra.light .plot-card-header { background: #ffe6f3; }
+body.ultra.light header h1 .title-text { filter: saturate(1.3) brightness(0.85); }
+body.ultra.light button.seg { background: #ffffff; color: var(--text); }
+body.ultra.light .gate-label { fill: #e0187f; }

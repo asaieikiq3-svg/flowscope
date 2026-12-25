@@ -15,7 +15,7 @@ import numpy as np
 
 from flowscope.analysis.transforms import apply_transform
 from flowscope.io import Sample
-from flowscope.plotting import apply_nature_style, density_plot, histogram
+from flowscope.plotting import apply_nature_style, histogram
 from .gates import TRANSFORM_DEFAULTS, parent_mask
 
 apply_nature_style()
@@ -56,6 +56,74 @@ def _draw_gate(ax, gate: dict) -> None:
 
 
 MPL_CMAPS = {"viridis": "viridis", "jet": "jet", "magma": "magma", "hot": "hot", "greys": "Greys"}
+
+# Exactly the colour stops of the screen (frontend/src/densityStyles.ts).
+SCREEN_STOPS = {
+    "viridis": [(68, 1, 84), (59, 82, 139), (33, 145, 140), (94, 201, 98), (253, 231, 37)],
+    "jet": [(0, 0, 200), (0, 170, 255), (0, 210, 60), (255, 230, 0), (230, 20, 0)],
+    "magma": [(20, 14, 54), (100, 26, 128), (182, 54, 121), (251, 136, 97), (252, 253, 191)],
+    "hot": [(80, 0, 0), (200, 30, 0), (255, 140, 0), (255, 220, 60), (255, 255, 230)],
+    "greys": [(70, 70, 70), (120, 120, 120), (170, 170, 170), (215, 215, 215), (255, 255, 255)],
+}
+
+
+def screen_cmap(name: str):
+    from matplotlib.colors import LinearSegmentedColormap
+
+    stops = SCREEN_STOPS.get(name, SCREEN_STOPS["viridis"])
+    return LinearSegmentedColormap.from_list(f"fs_{name}", [tuple(c / 255 for c in s) for s in stops])
+
+
+def log_ticks(ax, axis: str, lo: float, hi: float) -> None:
+    """10^n tick labels for log10 display units (like the screen)."""
+    import math as _m
+
+    ticks = list(range(_m.ceil(lo), _m.floor(hi) + 1))
+    if not ticks or len(ticks) > 13:
+        return
+    labels = [f"$10^{{{n}}}$" for n in ticks]
+    if axis == "x":
+        ax.set_xticks(ticks)
+        ax.set_xticklabels(labels)
+    else:
+        ax.set_yticks(ticks)
+        ax.set_yticklabels(labels)
+
+
+def _pseudocolor(x, y, cmap_name, xr, yr, xlabel, ylabel, colorbar=True):
+    """Pseudocolor density exactly like the screen: 256 x 256 bins, colour =
+    log(1 + count) / log(1 + max), empty bins left blank, full frame."""
+    from matplotlib.colors import Normalize
+    from matplotlib.ticker import FuncFormatter
+
+    from flowscope.plotting.figures import _new_fig
+
+    fig, ax = _new_fig("single", aspect=0.95)
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    rng = [list(xr) if xr else [float(x.min()), float(x.max())] if x.size else [0, 1],
+           list(yr) if yr else [float(y.min()), float(y.max())] if y.size else [0, 1]]
+    for a in rng:
+        if a[1] <= a[0]:
+            a[1] = a[0] + 1e-9
+    h, xe, ye = np.histogram2d(x, y, bins=256, range=rng)
+    z = np.where(h.T > 0, np.log1p(h.T), np.nan)
+    vmax = float(np.nanmax(z)) if np.isfinite(z).any() else 1.0
+    m = ax.pcolormesh(xe, ye, z, cmap=screen_cmap(cmap_name), norm=Normalize(0, vmax), rasterized=True)
+    ax.set_xlim(*rng[0])
+    ax.set_ylim(*rng[1])
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(True)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    if colorbar:
+        cb = fig.colorbar(m, ax=ax, fraction=0.046, pad=0.02)
+        cb.formatter = FuncFormatter(lambda v, _p: f"{np.expm1(v):.0f}")
+        cb.update_ticks()
+        cb.set_label("Count", rotation=270, labelpad=8)
+        cb.outline.set_linewidth(0.5)
+    fig.tight_layout()
+    return fig
 
 
 def _blur(grid: np.ndarray, sigma: float) -> np.ndarray:
@@ -168,6 +236,8 @@ def export_figure(
         ax = fig.axes[0]
         if xr:
             ax.set_xlim(*xr)
+        if transform == "log10":
+            log_ticks(ax, "x", *ax.get_xlim())
         if not show_count:
             ax.set_ylabel("")
     else:
@@ -180,13 +250,11 @@ def export_figure(
         if yr:
             keep &= (ty >= yr[0]) & (ty <= yr[1])
         tx, ty = tx[keep], ty[keep]
-        mpl_cmap = MPL_CMAPS.get(cmap, "viridis")
+        mpl_cmap = screen_cmap(cmap)
         if density_style == "pseudocolor":
-            fig = density_plot(
-                tx, ty, bins=256, cmap=mpl_cmap,
-                xlabel=x_label if show_axis_labels else "",
-                ylabel=y_label if show_axis_labels else "",
-            )
+            fig = _pseudocolor(tx, ty, cmap, xr, yr,
+                               x_label if show_axis_labels else "",
+                               y_label if show_axis_labels else "", colorbar=show_colorbar)
         else:
             fig = _styled_density(tx, ty, density_style, mpl_cmap, xr, yr,
                                   x_label if show_axis_labels else "",
@@ -197,8 +265,11 @@ def export_figure(
         if yr:
             ax.set_ylim(*yr)
         if not show_count and len(fig.axes) > 1:
-            # density_plot adds a colorbar axis; hide its label if not wanted.
+            # the colorbar axis; hide its label if not wanted.
             fig.axes[1].set_ylabel("")
+        if transform == "log10":
+            log_ticks(ax, "x", *ax.get_xlim())
+            log_ticks(ax, "y", *ax.get_ylim())
 
     if kind != "histogram" and not show_colorbar and len(fig.axes) > 1:
         # Remove the colour scale box (colorbar axis) and give its space back.
