@@ -14,6 +14,7 @@ import {
   CHART_KINDS, type ChartKind, DEFAULT_STYLE, ERR_KINDS, type ErrKind, type MarkerStyle, SHAPES, type Shape, StatsChart,
 } from "./statsChart";
 import { ColorButton } from "./palette";
+import { FigurePreview, LabelEditor, type PreviewData } from "./FigurePreview";
 import { T } from "./i18n";
 
 // Collapsible numbered section, so the many options stay readable.
@@ -194,21 +195,39 @@ export function StatsPanel({
   // While a newer request is running the old result is dimmed, so stale
   // numbers are never mistaken for the current ones.
   const [nonce, setNonce] = useState(0);
+  // Figure preview = the exported figure (SVG from the backend).
+  const [preview, setPreview] = useState<(PreviewData & { auto_value_label?: string }) | null>(null);
+  const [previewErr, setPreviewErr] = useState("");
+  const [valueLabel, setValueLabel] = useState<string | null>(null);
+  const [catLabel, setCatLabel] = useState("");
+  const [labelEdit, setLabelEdit] = useState<"value" | "category" | null>(null);
+  const [styleOpen, setStyleOpen] = useState(false);
+  const figReq = { ...req, title: gate?.name ?? "", value_label: valueLabel ?? undefined, category_label: catLabel };
   useEffect(() => {
-    if (needsChannel && !channel) { setRes(null); setBusy(false); return; }
+    if (needsChannel && !channel) { setRes(null); setPreview(null); setBusy(false); return; }
     let alive = true;
-    const t = setTimeout(() => {
+    const t = setTimeout(async () => {
       setBusy(true);
       setErr("");
-      api
-        .groupStats(req)
-        .then((r) => alive && setRes(r))
-        .catch((e) => alive && setErr((e as Error).message))
-        .finally(() => alive && setBusy(false));
+      try {
+        const r = await api.groupStats(req);
+        if (!alive) return;
+        setRes(r);
+        try {
+          const pv = await api.statsPreview(figReq);
+          if (alive) { setPreview(pv); setPreviewErr(""); }
+        } catch (e) {
+          if (alive) { setPreview(null); setPreviewErr((e as Error).message); }
+        }
+      } catch (e) {
+        if (alive && !/superseded/.test((e as Error).message)) setErr((e as Error).message);
+      } finally {
+        if (alive) setBusy(false);
+      }
     }, 300);
     return () => { alive = false; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reqKey, nonce]);
+  }, [reqKey, nonce, valueLabel, catLabel]);
 
   // The selected gate was deleted -> back to All events (visibly).
   useEffect(() => {
@@ -217,7 +236,7 @@ export function StatsPanel({
 
   async function downloadFigure() {
     try {
-      const blob = await api.statsFigure({ ...req, fmt: figFmt, title: gate?.name ?? "" });
+      const blob = await api.statsFigure({ ...figReq, fmt: figFmt });
       saveBlob(blob, `flowscope_stats.${figFmt}`);
     } catch (e) {
       setErr((e as Error).message);
@@ -226,14 +245,14 @@ export function StatsPanel({
 
   function downloadCsv() {
     if (!res) return;
-    const head = ["sample", "folder", "group", "n_total", "n_parent", "n_gate", "percent_parent", "percent_total", "median", "geo_mean", "raw_value", "control_value", "value"];
+    const head = ["sample", "folder", "rep", "compared_group", "n_total", "n_parent", "n_gate", "percent_parent", "percent_total", "median", "geo_mean", "raw_value", "control_value", "value"];
     const esc = (v: unknown) => {
       const s = v == null ? "" : String(v);
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const lines = [head.join(",")].concat(
       res.rows.map((r) =>
-        [r.name, r.origin, r.group, r.n_total, r.n_parent, r.n_gate, r.percent_parent, r.percent_total, r.median, r.geo_mean, r.raw_value, r.control_value, r.value]
+        [r.name, r.origin, r.rep ?? r.origin, r.group, r.n_total, r.n_parent, r.n_gate, r.percent_parent, r.percent_total, r.median, r.geo_mean, r.raw_value, r.control_value, r.value]
           .map(esc).join(",")
       )
     );
@@ -382,7 +401,14 @@ export function StatsPanel({
       </div>}
       </Section>
 
-      <Section n={5} title={T("Graph")} summary={`${CHART_KINDS.find((c) => c.id === chartKind)?.label} · ${horizontal ? "horizontal" : "vertical"}`}>
+      {styleOpen && (
+      <div className="style-pop">
+      <div className="style-pop-head">
+        <b>🎨 {T("Graph style")}</b>
+        <span className="muted">{T("changes show in the preview and the exported figure")}</span>
+        <span className="spacer" />
+        <button className="icon-btn" title={T("Close")} onClick={() => setStyleOpen(false)}>✕</button>
+      </div>
       <div className="stats-controls">
         <span className="muted">{T("Type")}</span>
         <select value={chartKind} onChange={(e) => setChartKind(e.target.value as ChartKind)}>
@@ -408,13 +434,6 @@ export function StatsPanel({
           </label>
         )}
       </div>
-      {rangeOpen && (
-        <AxisRangeEditor
-          range={range}
-          onApply={(r) => { setRange(r); setRangeOpen(false); }}
-          onClose={() => setRangeOpen(false)}
-        />
-      )}
       <div className="stats-controls">
         <span className="muted">{T("Significance bars")}</span>
         <select value={sig} onChange={(e) => setSig(e.target.value as "off" | "stars" | "p")}>
@@ -468,7 +487,8 @@ export function StatsPanel({
         <ColorModeSelect value={mstyle.meanColor} onChange={(v) => setStyle({ meanColor: v })} auto />
         <button className="link-btn" onClick={() => setMstyle(DEFAULT_STYLE)}>{T("reset style")}</button>
       </div>
-      </Section>
+      </div>
+      )}
 
       {res && needsChannel && (res.channel_labels?.length ?? 0) > 1 && (
         <div className="banner error">
@@ -501,18 +521,68 @@ export function StatsPanel({
       {res && (
         <div className={busy ? "stats-result stale" : "stats-result"}>
           <div className="stats-left">
-            <StatsChart
-              res={res}
-              sig={sig}
-              colors={colors}
-              opt={{
-                kind: chartKind, err: errKind, points: showPts, horizontal, range, style: mstyle,
-                refLine: norm !== "none" && refLine ? REF_LEVEL[norm] : null,
-              }}
-              onValueAxisClick={() => setRangeOpen(true)}
-              onPointClick={onPickSample}
-              activeId={activeId}
-            />
+            <div className="mgr-row fig-actions">
+              <button className={styleOpen ? "seg active" : "seg"} onClick={() => setStyleOpen(!styleOpen)}>🎨 {T("Graph style")}</button>
+              <button className={horizontal ? "seg active" : "seg"} onClick={() => setHorizontal(!horizontal)} title={T("Swap the axes")}>⇄</button>
+              <button className={range ? "seg active" : "seg"} onClick={() => setRangeOpen(!rangeOpen)} title={T("Value axis range (or click the axis)")}>
+                ↕ {range ? `${range[0]} – ${range[1]}` : T("auto")}
+              </button>
+            </div>
+            {rangeOpen && (
+        <AxisRangeEditor
+          range={range}
+          onApply={(r) => { setRange(r); setRangeOpen(false); }}
+          onClose={() => setRangeOpen(false)}
+        />
+      )}
+            {labelEdit && (
+              <LabelEditor
+                value={labelEdit === "value" ? valueLabel : catLabel}
+                auto={labelEdit === "value" ? preview?.auto_value_label ?? "" : ""}
+                onApply={(v) => { if (labelEdit === "value") setValueLabel(v); else setCatLabel(v ?? ""); setLabelEdit(null); }}
+                onClose={() => setLabelEdit(null)}
+              />
+            )}
+            {preview ? (
+              <FigurePreview
+                data={preview}
+                busy={busy}
+                activeIds={activeId ? [activeId] : []}
+                onPointClick={(pt) => pt.sample_ids[0] && onPickSample?.(pt.sample_ids[0])}
+                describe={(pt) => {
+                  const rs = res.rows.filter((r) => pt.sample_ids.includes(r.sample_id));
+                  return (
+                    <span>
+                      <b>{rs.map((r) => r.name).join(", ") || "—"}</b>
+                      {" · "}{pt.group}{rs[0] && <> · {T("Folder")} {rs[0].origin ?? "—"} · Rep {rs[0].rep ?? rs[0].origin ?? "—"}</>}
+                      {" · "}{T("value")} <b>{fmt(pt.value, 3)}</b>
+                      {rs.length > 1 && <span className="muted"> ({T("mean of")} {rs.length})</span>}
+                      {rs.length === 1 && rs[0].raw_value != null && <span className="muted"> ({T("raw")} {fmt(rs[0].raw_value)}, Control {fmt(rs[0].control_value)})</span>}
+                    </span>
+                  );
+                }}
+                rangeAxis={horizontal ? "bottom" : "left"}
+                onRangeClick={() => setRangeOpen(true)}
+                onLabelClick={(a) => setLabelEdit((a === "left") !== horizontal ? "value" : "category")}
+                onDoubleClick={() => setStyleOpen(true)}
+              />
+            ) : (
+              <>
+                {previewErr && <div className="muted">{T("Preview unavailable")}: {previewErr}</div>}
+                <StatsChart
+                  res={res}
+                  sig={sig}
+                  colors={colors}
+                  opt={{
+                    kind: chartKind, err: errKind, points: showPts, horizontal, range, style: mstyle,
+                    refLine: norm !== "none" && refLine ? REF_LEVEL[norm] : null,
+                  }}
+                  onValueAxisClick={() => setRangeOpen(true)}
+                  onPointClick={onPickSample}
+                  activeId={activeId}
+                />
+              </>
+            )}
           </div>
           <div className="stats-right">
             <div className="stats-test">

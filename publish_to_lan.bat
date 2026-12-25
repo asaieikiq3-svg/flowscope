@@ -63,10 +63,13 @@ if not exist "!DEST!\FlowScope.exe" goto fail
 REM Readme files inside the app folder.
 copy /y "lan\README_app.txt" "!DEST!\README.txt" >nul
 copy /y "lan\README_app_ja.txt" "!DEST!\README_ja.txt" >nul
+copy /y "MANUAL_ja.md" "!DEST!\MANUAL_ja.md" >nul
+copy /y "MANUAL.md" "!DEST!\MANUAL.md" >nul
 copy /y "lan\FlowScope.bat" "!LAN!\FlowScope.bat" >nul
 if errorlevel 1 goto fail
 copy /y "lan\README_LAN.txt" "!LAN!\README.txt" >nul
 copy /y "lan\README_LAN_ja.txt" "!LAN!\README_ja.txt" >nul
+copy /y "MANUAL_ja.md" "!LAN!\MANUAL_ja.md" >nul
 REM latest.txt last: users switch only after the copy is complete.
 >"!LAN!\latest.txt" echo %VER%
 

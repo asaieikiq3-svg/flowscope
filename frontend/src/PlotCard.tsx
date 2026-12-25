@@ -89,10 +89,12 @@ export function PlotCard({
   rev = 0,
   plotNo,
   perSample = false,
+  scopeLabel = "",
   onResetSample,
   onApplyToAll,
 }: {
-  perSample?: boolean;                       // gate edits adjust only this sample
+  perSample?: boolean;                       // gate edits adjust only some samples
+  scopeLabel?: string;                       // which ones (e.g. "same folder")
   onResetSample?: (gateId: string) => void;  // this sample back to the common gate
   onApplyToAll?: (gateId: string) => void;   // this sample's range becomes the common gate
   spec: PlotSpec;
@@ -456,7 +458,7 @@ export function PlotCard({
         {data && (
           <p
             className="muted plot-footer"
-            title={T("Scroll to zoom, drag to pan, double-click to reset. Click the tick labels to type a range, the axis title to change channel.")}
+            title={T("Click the tick labels to set the range, the axis title to change channel. Drag to pan, double-click to reset.")}
           >
             {data.n.toLocaleString()} events
             {data.kind === "histogram" && (data.n_below ?? 0) > 0 && (
@@ -521,7 +523,7 @@ export function PlotCard({
                     }} title={T("Make this range the common range")}>{T("⇪ apply to all samples")}</button>
                   </>
                 ) : (
-                  <span className="muted">{T("Common range · edits now adjust only this sample")}</span>
+                  <span className="muted">{T("Common range · edits now apply to:")} <b>{scopeLabel}</b></span>
                 )}
               </div>
             )}
@@ -565,6 +567,7 @@ function ExportControls({
   const [axisLabels, setAxisLabels] = useState(true);
   const [count, setCount] = useState(true);
   const [withGate, setWithGate] = useState(true);
+  const [colorbar, setColorbar] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -587,6 +590,7 @@ function ExportControls({
         // Export what is on screen, including the current zoom.
         x_range: view?.x,
         y_range: spec.kind === "density" ? view?.y : undefined,
+        show_colorbar: colorbar,
         density_style: spec.densityStyle ?? "pseudocolor",
         cmap: spec.cmap ?? "viridis",
       });
@@ -626,6 +630,12 @@ function ExportControls({
             <input type="checkbox" checked={count} onChange={(e) => setCount(e.target.checked)} />
             {T("Count / colorbar label")}
           </label>
+          {spec.kind === "density" && (
+            <label className="export-check">
+              <input type="checkbox" checked={colorbar} onChange={(e) => setColorbar(e.target.checked)} />
+              {T("Colour scale (right)")}
+            </label>
+          )}
           {ownGate && (
             <label className="export-check">
               <input type="checkbox" checked={withGate} onChange={(e) => setWithGate(e.target.checked)} />

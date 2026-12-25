@@ -1,3 +1,4 @@
+import { pc } from "./theme";
 // Axis tick marks and labels, shared by all canvas renderers.
 //
 // Plot extents are in DISPLAY (transformed) units. For "linear" the display
@@ -71,8 +72,8 @@ export function drawTicks(
   const plotH = opts.height - PAD.top - PAD.bottom;
   const bottom = PAD.top + plotH;
   ctx.save();
-  ctx.strokeStyle = "#6b7280";
-  ctx.fillStyle = "#9aa3b2";
+  ctx.strokeStyle = pc().tickLine;
+  ctx.fillStyle = pc().tick;
   ctx.lineWidth = 1;
   ctx.font = "10px Arial";
 

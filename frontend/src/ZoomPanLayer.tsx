@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import { T } from "./i18n";
 
 // Wraps a plot (canvas + optional gate SVG) and adds:
-// - mouse-wheel zoom around the cursor
 // - drag to pan (only when not editing a gate; while editing, drags belong to
 //   the gate)
 // - double-click to reset the view (only when not editing)
@@ -59,35 +58,8 @@ export function ZoomPanLayer({
     if (!panRef.current) setOffset(null);
   }, [extentKey]);
 
-  // Wheel zoom. React's onWheel is passive (cannot preventDefault, so the page
-  // would scroll), hence a native listener with { passive: false }.
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    function onWheel(e: WheelEvent) {
-      const r = el!.getBoundingClientRect();
-      const px = e.clientX - r.left;
-      const py = e.clientY - r.top;
-      if (px < PAD.left || px > PAD.left + INNER_W || py < PAD.top || py > PAD.top + INNER_H) return;
-      e.preventDefault();
-      const ex = extentRef.current;
-      const { zoomY: zy, onViewChange: change } = propsRef.current;
-      const factor = Math.exp(e.deltaY * 0.0015); // >1 zooms out, <1 zooms in
-      const fx = (px - PAD.left) / INNER_W;
-      const cx = ex.x_min + fx * (ex.x_max - ex.x_min);
-      const next: View = {
-        x: [cx - (cx - ex.x_min) * factor, cx + (ex.x_max - cx) * factor],
-      };
-      if (zy && ex.y_min !== undefined && ex.y_max !== undefined) {
-        const fy = 1 - (py - PAD.top) / INNER_H;
-        const cy = ex.y_min + fy * (ex.y_max - ex.y_min);
-        next.y = [cy - (cy - ex.y_min) * factor, cy + (ex.y_max - cy) * factor];
-      }
-      change(next);
-    }
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, []);
+  // Mouse-wheel zoom was removed on request: the wheel scrolls the page.
+  // Zoom = type a range by clicking the tick labels; drag pans.
 
   function onMouseDown(e: ReactMouseEvent) {
     if (editing || e.button !== 0) return;

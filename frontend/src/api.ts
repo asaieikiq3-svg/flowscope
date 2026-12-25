@@ -1,3 +1,4 @@
+import type { PreviewData } from "./FigurePreview";
 // Thin typed client for the FlowScope backend API.
 // All calls go through the Vite proxy to http://127.0.0.1:8000 in dev.
 
@@ -92,7 +93,7 @@ export interface SessionInfo {
 }
 
 // Must match backend/main.py API_VERSION.
-export const API_VERSION = 50;
+export const API_VERSION = 52;
 
 export interface DensityData {
   kind: "density";
@@ -296,7 +297,19 @@ export const api = {
     );
   },
 
-  async statsFigure(req: GroupStatsRequest & { fmt: string; title?: string }): Promise<Blob> {
+  async statsPreview(req: GroupStatsRequest & { title?: string; value_label?: string; category_label?: string }): Promise<PreviewData & { auto_value_label?: string }> {
+    return post("/api/stats/preview", req);
+  },
+
+  async overlayPreview(req: OverlayRequest & { offset: boolean; fill: boolean; x_label?: string; y_label?: string; legend?: boolean }): Promise<PreviewData & { series: OverlayResult["series"]; auto_x_label: string; auto_y_label: string }> {
+    return post("/api/overlay/preview", req);
+  },
+
+  async values(req: { gate_chain: BackendGate[]; channels: string[] }): Promise<{ rows: Record<string, unknown>[]; channel_labels: Record<string, string> }> {
+    return post("/api/values", req);
+  },
+
+  async statsFigure(req: GroupStatsRequest & { fmt: string; title?: string; value_label?: string; category_label?: string }): Promise<Blob> {
     const res = await fetch("/api/stats/figure", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -342,6 +355,7 @@ export const api = {
     y_range?: [number, number];
     density_style?: string;
     cmap?: string;
+    show_colorbar?: boolean;
   }): Promise<Blob> {
     const res = await fetch("/api/export", {
       method: "POST",
