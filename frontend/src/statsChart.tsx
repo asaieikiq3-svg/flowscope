@@ -356,7 +356,7 @@ export function StatsChart({
       )}
     </svg>
     {tip && (
-      <div className="chart-tip" style={{ left: Math.min(tip.x + 10, W - 170), top: Math.max(0, tip.y - 70) }}>
+      <div className="chart-tip">
         <b>{tip.r.name}</b>
         <div>{tip.r.group} · Rep {tip.r.rep ?? tip.r.origin ?? "—"}</div>
         {(tip.r.n_avg ?? 1) > 1 && <div className="muted">mean of: {tip.r.names?.join(", ")}</div>}

@@ -39,7 +39,7 @@ from .store import STORE
 app = FastAPI(title="FlowScope API", version="0.1.0")
 
 # Bump together with frontend/src/api.ts API_VERSION when the API changes.
-API_VERSION = 52
+API_VERSION = 53
 
 from .paths import app_version, data_dir, resource_root
 

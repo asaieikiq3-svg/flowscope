@@ -9,6 +9,7 @@ import { type PanelState, PlotPanel } from "./PlotPanel";
 import { getLang, type Lang, setLang, T } from "./i18n";
 import { applyTheme, getTheme, setTheme, type Theme } from "./theme";
 import { HelpPanel } from "./HelpPanel";
+import { Splitter, useStoredWidth } from "./Splitter";
 import { appTitleParts, applyUltra, FUN_MODE_AVAILABLE, isUltra, NORMAL_NAME, setUltra, silly, ULTRA_NAME } from "./funMode"; // funMode
 
 // Layout: compact load bar on top, an optional "Manage samples" section
@@ -28,6 +29,10 @@ export function App() {
   const [, setUiRev] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  // Sample list column: drag the divider to resize, hide with ☰.
+  const [sideW, dragSide, resetSide] = useStoredWidth("fs-side-w", 230, 150, () => window.innerWidth * 0.4);
+  const [sideHidden, setSideHidden] = useState(localStorage.getItem("fs-side-hidden") === "1");
+  useEffect(() => { localStorage.setItem("fs-side-hidden", sideHidden ? "1" : "0"); }, [sideHidden]);
   useEffect(() => { applyTheme(); applyUltra(); document.documentElement.lang = getLang(); }, []); // funMode
   // Status messages (joke mode adds an emoji).
   const [statusRaw, setStatusRaw] = useState("");
@@ -367,11 +372,23 @@ export function App() {
         </section>
       )}
 
-      <div className="workspace">
-        <aside className="panel sidebar">
-          <SampleTree samples={samples} activeId={active?.id ?? null} onPick={pick} />
-        </aside>
+      <div className="workspace" style={{ gridTemplateColumns: sideHidden ? "minmax(0, 1fr)" : `${sideW}px 8px minmax(0, 1fr)` }}>
+        {!sideHidden && (
+          <>
+            <aside className="panel sidebar">
+              <div className="side-head">
+                <b>{T("Samples")}</b>
+                <button className="icon-btn" title={T("Hide the sample list")} onClick={() => setSideHidden(true)}>«</button>
+              </div>
+              <SampleTree samples={samples} activeId={active?.id ?? null} onPick={pick} />
+            </aside>
+            <Splitter onDrag={dragSide} onReset={resetSide} title={T("Drag to resize · double-click to reset")} />
+          </>
+        )}
         <section className="panel main">
+          {sideHidden && (
+            <button className="seg show-side" onClick={() => setSideHidden(false)} title={T("Show the sample list")}>» {T("Samples")}</button>
+          )}
           <PlotPanel
             samples={samples}
             activeSample={active}

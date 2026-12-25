@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ValuesPanel } from "./ValuesPanel";
+import { Splitter, useStoredWidth } from "./Splitter";
 import { api, type SampleMeta } from "./api";
 import { PlotCard, type PlotSpec } from "./PlotCard";
 import { type Gate, type GateShape, toShape, treeOrder } from "./gates";
@@ -74,7 +75,9 @@ export function PlotPanel({
   // opened, so switching tabs keeps their settings.
   const [dock, setDock] = useState<DockTab | null>(null);
   const [opened, setOpened] = useState<Set<DockTab>>(new Set());
-  const [dockWide, setDockWide] = useState(false);
+  // Dock width: drag the divider (wider dock = bigger graphs).
+  const [dockW, dragDockRaw, resetDock] = useStoredWidth("fs-dock-w", 520, 300, () => window.innerWidth * 0.75);
+  const dragDock = (dx: number) => dragDockRaw(-dx);
   const openDock = (d: DockTab) => {
     setDock((cur) => (cur === d ? null : d));
     setOpened((s) => new Set(s).add(d));
@@ -381,7 +384,8 @@ export function PlotPanel({
         </span>
       </div>
 
-      <div className={dock ? (dockWide ? "pp-split wide" : "pp-split") : "pp-split closed"}>
+      <div className={dock ? "pp-split" : "pp-split closed"}
+        style={dock ? { gridTemplateColumns: `minmax(0, 1fr) 8px ${dockW}px` } : undefined}>
       <div className="pp-plots">
       {specs.length === 0 ? (
         <p className="muted">{T("No plots yet. Click ➕ Density or ➕ Histogram to add one.")}</p>
@@ -451,6 +455,7 @@ export function PlotPanel({
       )}
       </div>
 
+      {dock && <Splitter onDrag={dragDock} onReset={resetDock} title={T("Drag to resize · double-click to reset")} />}
       {dock && (
         <aside className="pp-dock">
           <div className="dock-tabs">
@@ -461,7 +466,6 @@ export function PlotPanel({
               <button key={id} className={dock === id ? "dock-tab active" : "dock-tab"} onClick={() => openDock(id)}>{label}</button>
             ))}
             <span className="spacer" />
-            <button className="icon-btn" title={T("Wider / narrower")} onClick={() => setDockWide(!dockWide)}>{dockWide ? "⇥" : "⇤"}</button>
             <button className="icon-btn" title={T("Close")} onClick={() => setDock(null)}>✕</button>
           </div>
           <div className="dock-body">

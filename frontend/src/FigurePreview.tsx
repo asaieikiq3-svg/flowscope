@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { T } from "./i18n";
 
 // Shows the figure exactly as it is exported (SVG rendered by the backend
@@ -28,7 +28,7 @@ type Axis = "left" | "bottom";
 
 export function FigurePreview({
   data,
-  scale = 1.7,
+  scale,
   activeIds,
   onPointClick,
   describe,
@@ -39,7 +39,7 @@ export function FigurePreview({
   busy,
 }: {
   data: PreviewData;
-  scale?: number;                                   // screen px per pt
+  scale?: number;                                   // screen px per pt (default: fit the width)
   activeIds?: string[];
   onPointClick?: (p: PreviewPoint) => void;
   describe?: (p: PreviewPoint) => ReactNode;        // info strip content
@@ -50,9 +50,20 @@ export function FigurePreview({
   busy?: boolean;
 }) {
   const [hover, setHover] = useState<PreviewPoint | null>(null);
-  const W = data.width * scale;
-  const H = data.height * scale;
-  const s = (v: number) => v * scale;
+  // Fit the available width (wider panel = bigger figure).
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [boxW, setBoxW] = useState(480);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((es) => setBoxW(es[0].contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const k = scale ?? Math.max(1, Math.min(3.5, (boxW - 4) / data.width));
+  const W = data.width * k;
+  const H = data.height * k;
+  const s = (v: number) => v * k;
   const ax = data.axes;
   // Render the SVG at the screen size (matplotlib writes width/height in pt).
   const svg = data.svg
@@ -61,7 +72,7 @@ export function FigurePreview({
   const TICK = 20;   // pt next to the axis holding the tick labels
 
   return (
-    <div className={busy ? "fig-preview stale" : "fig-preview"}>
+    <div ref={boxRef} className={busy ? "fig-preview stale" : "fig-preview"}>
       <div className="fig-stage" style={{ width: W, height: H }} onDoubleClick={onDoubleClick}
         title={onDoubleClick ? T("Double-click: graph style") : undefined}>
         <div className="fig-svg" dangerouslySetInnerHTML={{ __html: svg }} />

@@ -378,6 +378,9 @@ const JA: Record<string, string> = {
   "Light": "ライト",
   "Help": "使い方",
   "How to use FlowScope": "FlowScope の使い方",
+  "Hide the sample list": "サンプル一覧を隠す",
+  "Show the sample list": "サンプル一覧を表示",
+  "Drag to resize · double-click to reset": "ドラッグで幅を変更 · ダブルクリックで元に戻す",
   // misc
   "Something went wrong rendering this view.": "この表示でエラーが起きました。",
   "Try again": "もう一度試す",

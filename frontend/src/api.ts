@@ -93,7 +93,7 @@ export interface SessionInfo {
 }
 
 // Must match backend/main.py API_VERSION.
-export const API_VERSION = 52;
+export const API_VERSION = 53;
 
 export interface DensityData {
   kind: "density";
